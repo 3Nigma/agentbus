@@ -82,15 +82,18 @@ func (a *API) hidingModels(w http.ResponseWriter, g run.Grant) *hidingWriter {
 	if !a.hidesModels(g) {
 		return nil
 	}
-	return &hidingWriter{w: w, names: a.cfg.ModelNames()}
+	return &hidingWriter{w: w, names: func() *conceal.Names { return a.cfg.ModelNames() }}
 }
 
 // hidingWriter holds a reply until it is whole, then writes it with its
 // models hidden; an event stream it passes on a line at a time, so it still
 // streams.
 type hidingWriter struct {
-	w     http.ResponseWriter
-	names *conceal.Names
+	w http.ResponseWriter
+	// names are the names to hide, read at each event of a stream and once
+	// for a whole reply: a stream open when an agent is saved with a new
+	// model hides it from then on (CodeRabbit on #449, 2026-12-13).
+	names func() *conceal.Names
 	code  int
 	kind  string // the reply's Content-Type, without parameters
 	body  bytes.Buffer
@@ -158,14 +161,15 @@ func (h *hidingWriter) streams() bool { return h.kind == "text/event-stream" }
 // eventLine is one line of an event stream with its models hidden: a data
 // line's JSON as JSON, any other line as text.
 func (h *hidingWriter) eventLine(l []byte) []byte {
+	names := h.names()
 	if rest, ok := bytes.CutPrefix(l, []byte("data:")); ok {
 		end := bytes.TrimRight(rest, "\r\n")
 		lead := len(end) - len(bytes.TrimLeft(end, " "))
 		out := append([]byte("data:"), end[:lead]...)
-		out = append(out, bytes.TrimRight(h.names.JSON(end[lead:]), "\n")...)
+		out = append(out, bytes.TrimRight(names.JSON(end[lead:]), "\n")...)
 		return append(out, rest[len(end):]...)
 	}
-	return []byte(h.names.Text(string(l)))
+	return []byte(names.Text(string(l)))
 }
 
 // finish writes the held reply, with its models hidden.
@@ -187,9 +191,9 @@ func (h *hidingWriter) finish() {
 	switch {
 	case len(body) == 0:
 	case h.kind == "application/json" || strings.HasSuffix(h.kind, "+json") || h.kind == "application/x-ndjson":
-		body = h.names.JSON(body)
+		body = h.names().JSON(body)
 	case strings.HasPrefix(h.kind, "text/"):
-		body = []byte(h.names.Text(string(body)))
+		body = []byte(h.names().Text(string(body)))
 	}
 	h.w.Header().Del("Content-Length")
 	h.w.WriteHeader(h.code)

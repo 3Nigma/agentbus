@@ -81,7 +81,7 @@ func TestTurnTokenReadsNoModelWhenHidden(t *testing.T) {
 // its models hidden, and still flushes.
 func TestHidingWriterStreams(t *testing.T) {
 	rec := httptest.NewRecorder()
-	h := &hidingWriter{w: rec, names: conceal.New("m-secret-1")}
+	h := &hidingWriter{w: rec, names: func() *conceal.Names { return conceal.New("m-secret-1") }}
 	h.Header().Set("Content-Type", "text/event-stream")
 	h.WriteHeader(http.StatusOK)
 	_, _ = h.Write([]byte("event: turn\ndata: {\"model\":\"m-secret-1\",\"text\":\"I am m-sec"))
@@ -97,6 +97,25 @@ func TestHidingWriterStreams(t *testing.T) {
 	}
 }
 
+// A stream reads the names at each line: a model saved while it is open is
+// hidden from then on (CodeRabbit on #449, 2026-12-13).
+func TestHidingWriterStreamReadsNamesNow(t *testing.T) {
+	rec := httptest.NewRecorder()
+	names := conceal.New("m-old-1")
+	h := &hidingWriter{w: rec, names: func() *conceal.Names { return names }}
+	h.Header().Set("Content-Type", "text/event-stream")
+	h.WriteHeader(http.StatusOK)
+	_, _ = h.Write([]byte("data: {\"text\":\"m-old-1 m-new-2\"}\n\n"))
+	names = conceal.New("m-old-1", "m-new-2")
+	_, _ = h.Write([]byte("data: {\"text\":\"m-old-1 m-new-2\"}\n\n"))
+	h.finish()
+	m := conceal.Marker
+	want := "data: {\"text\":\"" + m + " m-new-2\"}\n\ndata: {\"text\":\"" + m + " " + m + "\"}\n\n"
+	if got := rec.Body.String(); got != want {
+		t.Errorf("stream %q, want %q", got, want)
+	}
+}
+
 // A reply that is not JSON is read as text; one that is not text passes as
 // it is.
 func TestHidingWriterKinds(t *testing.T) {
@@ -106,7 +125,7 @@ func TestHidingWriterKinds(t *testing.T) {
 		{"application/json", `{"model":"m-secret-1","n":1}` + "\n", `{"n":1}` + "\n"},
 	} {
 		rec := httptest.NewRecorder()
-		h := &hidingWriter{w: rec, names: conceal.New("m-secret-1")}
+		h := &hidingWriter{w: rec, names: func() *conceal.Names { return conceal.New("m-secret-1") }}
 		h.Header().Set("Content-Type", c.kind)
 		h.Header().Set("Content-Length", "99")
 		_, _ = h.Write([]byte(c.in))
