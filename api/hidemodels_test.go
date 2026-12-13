@@ -159,9 +159,43 @@ func TestTurnTokenReadsOnlyItsOwnCallsWhenHidden(t *testing.T) {
 		}
 	}
 	// A call that is not there is still a 404, never a refusal that says
-	// it exists.
-	if code, _ := callAs(t, e, "abr_t", "GET", "/api/v0/turns/t_none/calls/x-none", ""); code != 404 {
-		t.Errorf("no such turn: %d", code)
+	// it exists: of no turn, and of another session's turn that has no such
+	// call (CodeRabbit on #449, 2026-12-13).
+	for _, p := range []string{"/api/v0/turns/t_none/calls/x-none", "/api/v0/turns/t_other/calls/x-none",
+		"/api/v0/turns/t_other/calls/x-none/pieces/0", "/api/v0/turns/t_other/calls/x-own"} {
+		if code, out := callAs(t, e, "abr_t", "GET", p, ""); code != 404 {
+			t.Errorf("%s: %d %s", p, code, out)
+		}
+	}
+}
+
+// A turn's own model call comes byte for byte with models hidden, its hash
+// the hash of what is sent, though it names a model: a session has one
+// agent, so its calls name only the turn's own (CodeRabbit on #449,
+// 2026-12-13: {"model":"m-secret-1"} came as {}).
+func TestTurnTokenReadsItsOwnCallsByteForByte(t *testing.T) {
+	grants := map[string]run.Grant{}
+	e, db := rulesEnv(t, grants)
+	inTurn(t, e, "s1", "t_me", "x-own")
+	piece := `{"model":"m-secret-1","harness":"codex"}`
+	if err := e.store.KeepCall(body.Call{Exchange: "x-own", Session: "s1", Vendor: "anthropic", Time: time.Now(),
+		Request: body.Request{Top: json.RawMessage(`{}`), Pieces: []body.Piece{
+			{Kind: body.Message, Label: "user", JSON: json.RawMessage(piece)}}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.api.cfg.ModelNames = func(more ...string) *conceal.Names { return conceal.New(append(more, "m-secret-1")...) }
+	grants["abr_t"] = run.Grant{Session: "s1", Turn: "t_me", Root: "s1", Policy: policy.Of(policy.Direct), Rules: setHide(t, db, true)}
+	_, want := callAs(t, e, token, "GET", "/api/v0/turns/t_me/calls/x-own/pieces/0", "")
+	if code, got := callAs(t, e, "abr_t", "GET", "/api/v0/turns/t_me/calls/x-own/pieces/0", ""); code != 200 || got != want || got != piece {
+		t.Errorf("own piece: %d %q, want %q", code, got, piece)
+	}
+	_, wantCtx := callAs(t, e, token, "GET", "/api/v0/turns/t_me/calls/x-own", "")
+	if _, got := callAs(t, e, "abr_t", "GET", "/api/v0/turns/t_me/calls/x-own", ""); got != wantCtx {
+		t.Errorf("own call:\n got %s\nwant %s", got, wantCtx)
+	}
+	// Other routes still hide.
+	if _, agents := callAs(t, e, "abr_t", "GET", "/api/v0/agents", ""); strings.Contains(agents, `"harness"`) {
+		t.Errorf("the agents list names a harness: %s", agents)
 	}
 }
 

@@ -509,6 +509,7 @@ func (a *API) allow(w http.ResponseWriter, r *http.Request, rt *route, id string
 			writeError(w, http.StatusForbidden, rawHidden)
 			return nil, false
 		}
+		rawOwnCalls(w)
 	}
 	return r.WithContext(context.WithValue(r.Context(), callerKey{}, c)), true
 }

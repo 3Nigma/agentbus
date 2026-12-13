@@ -24,12 +24,20 @@ import (
 const rawHidden = "the person's settings hide models: this route shows another agent's requests as they were sent, " +
 	"so a turn reads it only for its own session"
 
+// rawHiddenDoc says, in a rawBodies route's doc, what a turn's token reads
+// there with models hidden.
+const rawHiddenDoc = "With [context] hide_models on, a turn's token reads only the calls of its own session, and those as stored, " +
+	"byte for byte, models and all: they name only its own agent. Another session's call is refused with 403; " +
+	"a call the turn does not have is 404, as for any token."
+
 // rawRefused is that refusal in a route's replies.
 var rawRefused = fail(403, "With [context] hide_models on, a turn token asked for a call of a session other than its own.")
 
 // anotherSessionsCalls says turn id, of g's request r on a rawBodies route,
 // is not in g's own session while the policy hides models: r is refused. A
-// turn that cannot be found is not refused here; the handler says 404.
+// turn that cannot be found, or that has no such call, is not refused here;
+// the handler says 404, so a refusal never says a call exists that does not
+// (CodeRabbit on #449, 2026-12-13).
 func (a *API) anotherSessionsCalls(r *http.Request, id string, g run.Grant) (bool, error) {
 	if !a.hidesModels(g) {
 		return false, nil
@@ -38,10 +46,21 @@ func (a *API) anotherSessionsCalls(r *http.Request, id string, g run.Grant) (boo
 	if errors.Is(err, queue.ErrNotFound) || (err == nil && session == "") {
 		return false, nil
 	}
-	if err != nil {
+	if err != nil || session == g.Session {
 		return false, err
 	}
-	return session != g.Session, nil
+	return a.cfg.Store.InTurn(r.PathValue("call"), session, id)
+}
+
+// rawOwnCalls lets a turn's own model calls, which a rawBodies route serves
+// byte for byte, pass w's hiding writer as they are: a session has one agent,
+// so they name only the turn's own, and the piece's X-Piece-Hash stays the
+// hash of the bytes sent (CodeRabbit on #449, 2026-12-13). Call it once
+// anotherSessionsCalls has let the request through.
+func rawOwnCalls(w http.ResponseWriter) {
+	if h, ok := w.(*hidingWriter); ok {
+		h.pass = true
+	}
 }
 
 // hidesModels says the rules g's turn started under hide models: those its
@@ -76,6 +95,9 @@ type hidingWriter struct {
 	kind  string // the reply's Content-Type, without parameters
 	body  bytes.Buffer
 	line  []byte // an event stream's line not yet ended
+	// pass sends the reply on as it is (rawOwnCalls). Set before anything
+	// is written.
+	pass bool
 }
 
 func (h *hidingWriter) Header() http.Header { return h.w.Header() }
@@ -84,6 +106,10 @@ func (h *hidingWriter) Header() http.Header { return h.w.Header() }
 func (h *hidingWriter) Unwrap() http.ResponseWriter { return h.w }
 
 func (h *hidingWriter) WriteHeader(code int) {
+	if h.pass {
+		h.w.WriteHeader(code)
+		return
+	}
 	if h.code != 0 {
 		return
 	}
@@ -97,6 +123,9 @@ func (h *hidingWriter) WriteHeader(code int) {
 }
 
 func (h *hidingWriter) Write(b []byte) (int, error) {
+	if h.pass {
+		return h.w.Write(b)
+	}
 	if h.code == 0 {
 		h.WriteHeader(http.StatusOK)
 	}
@@ -119,7 +148,7 @@ func (h *hidingWriter) Write(b []byte) (int, error) {
 
 // Flush passes an event stream's lines on as they are written.
 func (h *hidingWriter) Flush() {
-	if f, ok := h.w.(http.Flusher); ok && h.streams() {
+	if f, ok := h.w.(http.Flusher); ok && (h.pass || h.streams()) {
 		f.Flush()
 	}
 }
@@ -141,6 +170,9 @@ func (h *hidingWriter) eventLine(l []byte) []byte {
 
 // finish writes the held reply, with its models hidden.
 func (h *hidingWriter) finish() {
+	if h.pass {
+		return
+	}
 	if h.code == 0 {
 		// The route wrote nothing: a 200 with no body, as net/http says.
 		h.WriteHeader(http.StatusOK)
