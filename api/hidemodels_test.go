@@ -243,3 +243,44 @@ func TestTurnTokenReadsNoHarnessOfATurnWhenHidden(t *testing.T) {
 		}
 	}
 }
+
+// With models hidden a turn's search keeps only the hits it may read: a
+// search for a model's name finds nothing, though the record holds it, and
+// another word of the same text is still found, its snippet hidden. The
+// person's token finds the name (CodeRabbit on #449, 2026-12-13).
+func TestTurnTokenSearchFindsNoHiddenName(t *testing.T) {
+	grants := map[string]run.Grant{}
+	e, db := rulesEnv(t, grants)
+	if _, err := e.store.AppendOnce(event.Event{ID: "ts-s2-t_other", Kind: event.TurnStarted, Time: time.Now().UTC(),
+		Session: "s2", Turn: "t_other", Text: "the worker runs m-secret-1 today"}); err != nil {
+		t.Fatal(err)
+	}
+	e.api.cfg.ModelNames = func(more ...string) *conceal.Names { return conceal.New(append(more, "m-secret-1")...) }
+	grants["abr_t"] = run.Grant{Session: "s1", Turn: "t_me", Root: "s1", Policy: policy.Of(policy.Direct), Rules: setHide(t, db, true)}
+	hits := func(tok, q string) []map[string]any {
+		t.Helper()
+		code, out := callAs(t, e, tok, "GET", "/api/v0/sessions/s2/search?q="+q, "")
+		if code != 200 {
+			t.Fatalf("search %s: %d %s", q, code, out)
+		}
+		var res struct {
+			Hits []map[string]any `json:"hits"`
+		}
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Hits
+	}
+	if got := hits(token, "m-secret-1"); len(got) != 1 {
+		t.Fatalf("the person's search: %v", got)
+	}
+	for _, q := range []string{"m-secret-1", "M-SECRET", "secret-1%20today"} {
+		if got := hits("abr_t", q); len(got) != 0 {
+			t.Errorf("a turn's search for %q: %v", q, got)
+		}
+	}
+	got := hits("abr_t", "worker")
+	if len(got) != 1 || got[0]["snippet"] != "the worker runs "+conceal.Marker+" today" {
+		t.Errorf("a turn's search for worker: %v", got)
+	}
+}

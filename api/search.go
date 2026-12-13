@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/store"
 )
 
@@ -33,7 +35,9 @@ const searchDoc = "Searches the session's stored history: the messages and input
 	"model.responded whose reply is not searched as a reply (none is kept, or its call's request is not stored). System blocks, instructions and tool definitions (codex's additional_tools and tool_search_output items included) are not searched. " +
 	"Only the string values inside a piece are read, decoded from JSON; ids, types, signatures and base64 data are skipped. " +
 	"Case is ignored. Each hit names its turn, call and piece, and read is the path that returns the whole of it. " +
-	"A turn token's search leaves out its own turn, so the search call itself is never a hit."
+	"A turn token's search leaves out its own turn, so the search call itself is never a hit. " +
+	"With [context] hide_models on, a turn token's search keeps only the hits whose snippet, model names hidden, still holds q: " +
+	"a search for a model's name finds nothing."
 
 const callPieceDoc = "One piece of a stored call: n is the piece's index in GET /api/v0/turns/{id}/calls/{call}'s pieces, " +
 	"from 0, or reply for the call's kept reply. The body is the piece's bytes exactly as stored, so their SHA-256 is the " +
@@ -63,7 +67,8 @@ func (a *API) search(w http.ResponseWriter, r *http.Request, session string) {
 	// A turn's own search is never a hit of it: in its own session, its own
 	// turn is left out, which the turn holds in its context anyway.
 	skip := ""
-	if g := callerOf(r); g.Turn != "" && g.Session == session {
+	g := callerOf(r)
+	if g.Turn != "" && g.Session == session {
 		skip = g.Turn
 	}
 	res, err := a.cfg.Store.Search(store.SearchQuery{Session: session, Q: text, Before: q.Get("before"), Limit: limit,
@@ -76,7 +81,22 @@ func (a *API) search(w http.ResponseWriter, r *http.Request, session string) {
 		a.internal(w)
 		return
 	}
+	if g.Turn != "" && a.hidesModels(g.Grant) {
+		res.Hits = visibleHits(res.Hits, text, a.cfg.ModelNames())
+	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// visibleHits are the hits whose match a turn's token may read with models
+// hidden: those whose snippet, models hidden, still holds q. A search for
+// a model's name, or for text only a hidden name holds, then finds nothing,
+// so whether a session holds a name is never told by a hit the reader cannot
+// read (CodeRabbit on #449, 2026-12-13).
+func visibleHits(hits []store.SearchHit, q string, names *conceal.Names) []store.SearchHit {
+	q = strings.ToLower(q)
+	return slices.DeleteFunc(hits, func(h store.SearchHit) bool {
+		return !strings.Contains(strings.ToLower(names.Text(h.Snippet)), q)
+	})
 }
 
 // printable is a label a header can carry as it is.
