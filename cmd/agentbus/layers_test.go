@@ -123,6 +123,11 @@ func TestPackageLayers(t *testing.T) {
 		{[]string{"redact"}, append([]string{"harness", "run", "agents", "workspace", "isolation", "api", "gateway", "adapter", "event",
 			"cost", "replay", "store", "body", "logfile", "settings", "cmd", "folders", "connector", "blobs", "credentials", "netjail",
 			"homefiles", "applied", "models", "ids", "wall", "machine", "toolreg", "tools"}, jobSide...)},
+		// conceal, which hides other agents' models in what an agent reads,
+		// uses nothing of the module, so the queue and the API may use it.
+		{[]string{"conceal"}, append([]string{"harness", "run", "agents", "workspace", "isolation", "api", "gateway", "adapter", "event",
+			"cost", "replay", "store", "body", "logfile", "settings", "cmd", "folders", "connector", "blobs", "credentials", "netjail",
+			"homefiles", "applied", "models", "ids", "wall", "machine", "toolreg", "tools", "redact"}, jobSide...)},
 	} {
 		for _, top := range c.pkgs {
 			pkgs := packagesUnder(t, top)
