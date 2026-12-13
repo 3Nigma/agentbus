@@ -747,7 +747,7 @@ func start(c config) (*service, error) {
 		// on its session's agent as it is then (queue/retry.go).
 		q.ReadRetryAgentWith(sessionAgentOf(st, saved))
 		// A delivered result names no model when the policy hides models.
-		names = newModelNames(cfgStore, saved)
+		names = newModelNames(cfgStore, saved, st.Models)
 		q.HideModelsWith(names.hidden)
 		if c.retryFirst > 0 {
 			q.SetRetry(queue.RetryPolicy{First: c.retryFirst, Most: 8 * c.retryFirst, Tries: queue.DefaultRetry.Tries})

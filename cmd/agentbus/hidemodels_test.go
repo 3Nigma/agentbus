@@ -26,7 +26,7 @@ func TestModelNamesFollowThePolicy(t *testing.T) {
 	if _, err := saved.Create(agents.Fields{Name: "Reviewer", Harness: "codex", Access: agents.API, Model: "m-saved-7", Mode: settings.ModeCopy}); err != nil {
 		t.Fatal(err)
 	}
-	m := newModelNames(db, saved)
+	m := newModelNames(db, saved, nil)
 	if got := m.hidden("m-turn-3"); got != nil {
 		t.Fatalf("off by default, yet %v", got)
 	}
@@ -44,5 +44,33 @@ func TestModelNamesFollowThePolicy(t *testing.T) {
 	}
 	if m.hidden("m-turn-3") != n {
 		t.Error("the same names were compiled again")
+	}
+}
+
+// An agent edited to another model still hides the one its earlier turns
+// ran on: the record names it (CodeRabbit on #449, 2026-12-13: an old
+// turn's reply named m-old-7 once the agent ran m-new-8).
+func TestModelNamesKeepTheRecordsModels(t *testing.T) {
+	db, err := settings.OpenDB(filepath.Join(t.TempDir(), settings.DBFile), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	saved, err := agents.Open(db, event.Owner{Kind: event.OwnerPerson, ID: "o_1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := agents.Fields{Name: "Reviewer", Harness: "codex", Access: agents.API, Model: "m-old-7", Mode: settings.ModeCopy}
+	ag, err := saved.Create(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Model = "m-new-8"
+	if _, err := saved.Update(ag.ID, f); err != nil {
+		t.Fatal(err)
+	}
+	m := newModelNames(db, saved, func() ([]string, error) { return []string{"m-old-7"}, nil })
+	if got := m.names().Text("ran m-old-7, now m-new-8"); got != "ran "+conceal.Marker+", now "+conceal.Marker {
+		t.Errorf("Text = %q", got)
 	}
 }

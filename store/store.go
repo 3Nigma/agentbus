@@ -124,6 +124,9 @@ type Store struct {
 	// record: a test's hook, to hold one fold while another list reads.
 	foldStarts func(lo, hi int64)
 
+	// models are the models the record saw, as Models last read them.
+	models recordModels
+
 	// idx is the search index's feeder, once started (searchindex.go).
 	idx *indexer
 	// idxStopped: Close has stopped the feeder; none starts after.
