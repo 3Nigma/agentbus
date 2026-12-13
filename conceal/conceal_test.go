@@ -191,3 +191,27 @@ func TestProseKeepsPathsAndFileNames(t *testing.T) {
 		t.Errorf("Text = %q", got)
 	}
 }
+
+// The record names a turn's, an event's and a session's harness under agent,
+// and its User-Agent under client: JSON leaves both out. A saved agent's id
+// under agent is kept (CodeRabbit on #449, 2026-12-13).
+func TestJSONLeavesOutHarnessUnderAgentAndClient(t *testing.T) {
+	n := New("gpt-5.5").WithHarnesses("claude", "Codex").WithVendors("openai")
+	in := `[{"id":"t_1","agent":"codex","agent_id":"a_9","client":"codex_cli_rs/0.99"},` +
+		`{"kind":"session.agent","agent":"Claude"},` +
+		`{"kind":"result","agent":"a_9","n":2},` +
+		`{"agent":{"name":"x","n":1.5}},` +
+		`{"inputSchema":{"properties":{"agent":{"type":"string"},"client":{"type":"string"}}}}]`
+	want := `[{"id":"t_1","agent_id":"a_9"},` +
+		`{"kind":"session.agent"},` +
+		`{"kind":"result","agent":"a_9","n":2},` +
+		`{"agent":{"name":"x","n":1.5}},` +
+		`{"inputSchema":{"properties":{"agent":{"type":"string"},"client":{"type":"string"}}}}]`
+	if got := string(n.JSON([]byte(in))); got != want {
+		t.Errorf("JSON:\n got %s\nwant %s", got, want)
+	}
+	// WithVendors keeps the harnesses, and New alone has none.
+	if got := string(New().JSON([]byte(`{"agent":"codex"}`))); got != `{"agent":"codex"}` {
+		t.Errorf("no harnesses: %s", got)
+	}
+}

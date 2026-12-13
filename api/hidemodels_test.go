@@ -10,6 +10,7 @@ import (
 
 	"github.com/staysup/agentbus/body"
 	"github.com/staysup/agentbus/conceal"
+	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/settings"
@@ -161,5 +162,31 @@ func TestTurnTokenReadsOnlyItsOwnCallsWhenHidden(t *testing.T) {
 	// it exists.
 	if code, _ := callAs(t, e, "abr_t", "GET", "/api/v0/turns/t_none/calls/x-none", ""); code != 404 {
 		t.Errorf("no such turn: %d", code)
+	}
+}
+
+// The record names a turn's harness under agent and its User-Agent under
+// client: a turn's token reads neither of another turn when models are
+// hidden, and the person's reads both (CodeRabbit on #449, 2026-12-13).
+func TestTurnTokenReadsNoHarnessOfATurnWhenHidden(t *testing.T) {
+	grants := map[string]run.Grant{}
+	e, db := rulesEnv(t, grants)
+	if _, err := e.store.AppendOnce(event.Event{ID: "ts-s2-t_other", Kind: event.TurnStarted, Time: time.Now().UTC(),
+		Session: "s2", Turn: "t_other", Harness: "codex", Client: "codex_cli_rs/0.99"}); err != nil {
+		t.Fatal(err)
+	}
+	e.api.cfg.ModelNames = func(more ...string) *conceal.Names { return conceal.New(more...).WithHarnesses("codex") }
+	grants["abr_t"] = run.Grant{Session: "s1", Turn: "t_me", Root: "s1", Policy: policy.Of(policy.Direct), Rules: setHide(t, db, true)}
+	for _, p := range []string{"/api/v0/turns/t_other", "/api/v0/sessions/s2/events"} {
+		code, out := callAs(t, e, "abr_t", "GET", p, "")
+		if code != 200 {
+			t.Fatalf("%s: %d %s", p, code, out)
+		}
+		if strings.Contains(out, "codex") {
+			t.Errorf("a turn's token reads the harness in %s: %s", p, out)
+		}
+		if _, own := callAs(t, e, token, "GET", p, ""); !strings.Contains(own, `"codex"`) {
+			t.Errorf("the person's token lacks the harness in %s: %s", p, own)
+		}
 	}
 }

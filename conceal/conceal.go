@@ -30,13 +30,20 @@ import (
 const Marker = "[model hidden]"
 
 // Fields are the JSON object keys JSON leaves out, at any depth: those that
-// name a model, a harness, a vendor or how an agent reaches one. The keys of
+// name a model, a harness, a vendor or how an agent reaches one. client is
+// the harness's User-Agent (claude-cli/2.1.318). An agent key is left out
+// too when its value is a harness's name (WithHarnesses): the record's
+// turns, events and sessions name their harness there, where a saved
+// agent's id is kept. The keys of
 // a JSON schema's "properties" are names of inputs, not values, and are kept:
 // a tool that takes a model still says so.
 var Fields = []string{
 	"model", "models", "agent_model", "any_model", "model_source",
-	"harness", "harnesses", "access", "vendor", "key_env",
+	"harness", "harnesses", "access", "vendor", "key_env", "client",
 }
+
+// agentKey is the key JSON leaves out when its value is a harness's name.
+const agentKey = "agent"
 
 // Names are the model names to hide. The zero value and nil hide no name in
 // text; JSON still leaves out Fields. Safe for concurrent use: a Names never
@@ -47,6 +54,8 @@ type Names struct {
 	// prefix and family word, and any WithVendors adds. vre matches them.
 	vendors []string
 	vre     *regexp.Regexp
+	// harnesses are the names an agent key's value is left out for.
+	harnesses []string
 }
 
 // VendorMarker is what a hidden vendor or harness word reads as in Reply.
@@ -134,6 +143,24 @@ func New(ids ...string) *Names {
 	return n.WithVendors(vendors...)
 }
 
+// WithHarnesses is n that also leaves out, in JSON, an agent key whose value
+// is one of names: a harness's name, such as claude or codex. A saved
+// agent's id there is kept, unless it is a harness's name too, as the
+// default agents' are.
+func (n *Names) WithHarnesses(names ...string) *Names {
+	out := &Names{}
+	if n != nil {
+		*out = *n
+		out.harnesses = slices.Clone(n.harnesses)
+	}
+	for _, h := range names {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" && !slices.Contains(out.harnesses, h) {
+			out.harnesses = append(out.harnesses, h)
+		}
+	}
+	return out
+}
+
 func longestFirst(alts []string) {
 	slices.SortStableFunc(alts, func(a, b string) int { return len(b) - len(a) })
 }
@@ -145,6 +172,7 @@ func (n *Names) WithVendors(words ...string) *Names {
 	if n != nil {
 		out.re = n.re
 		out.vendors = slices.Clone(n.vendors)
+		out.harnesses = n.harnesses
 	}
 	for _, w := range words {
 		w = strings.ToLower(strings.TrimSpace(w))
@@ -394,6 +422,29 @@ func (n *Names) value(d *json.Decoder, out *bytes.Buffer, schema bool) error {
 				if !schema && slices.Contains(Fields, key) {
 					var skip json.RawMessage
 					if err := d.Decode(&skip); err != nil {
+						return err
+					}
+					continue
+				}
+				if !schema && key == agentKey && n != nil && len(n.harnesses) > 0 {
+					// Read the value whole to see whether it names a harness.
+					var raw json.RawMessage
+					if err := d.Decode(&raw); err != nil {
+						return err
+					}
+					var name string
+					if json.Unmarshal(raw, &name) == nil && slices.Contains(n.harnesses, strings.ToLower(name)) {
+						continue
+					}
+					if !first {
+						out.WriteByte(',')
+					}
+					first = false
+					n.str(key, out)
+					out.WriteByte(':')
+					sub := json.NewDecoder(bytes.NewReader(raw))
+					sub.UseNumber()
+					if err := n.value(sub, out, false); err != nil {
 						return err
 					}
 					continue

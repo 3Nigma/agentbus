@@ -62,7 +62,7 @@ func (m *modelNames) names(more ...string) *conceal.Names {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.last == nil || m.key != key {
-		m.key, m.last = key, conceal.New(ids...).WithVendors(harness.KnownVendors()...)
+		m.key, m.last = key, conceal.New(ids...).WithVendors(harness.KnownVendors()...).WithHarnesses(harness.Names()...)
 	}
 	return m.last
 }
