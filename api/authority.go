@@ -499,6 +499,17 @@ func (a *API) allow(w http.ResponseWriter, r *http.Request, rt *route, id string
 	if !every && !a.within(w, r, rt, id, c) {
 		return nil, false
 	}
+	if rt.rawBodies && g.Turn != "" {
+		other, err := a.anotherSessionsCalls(r, id, g)
+		if err != nil {
+			a.internal(w)
+			return nil, false
+		}
+		if other {
+			writeError(w, http.StatusForbidden, rawHidden)
+			return nil, false
+		}
+	}
 	return r.WithContext(context.WithValue(r.Context(), callerKey{}, c)), true
 }
 

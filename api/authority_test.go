@@ -373,6 +373,9 @@ var agentRefusals = map[string]string{
 	`API.within: turnSessionRefused`: limWhere,
 	`API.within: turnStopRefused`:    limWhere,
 	`API.within: turnWriteRefused`:   limOwn,
+	// [context] hide_models: another session's calls as sent name their
+	// program and vendor.
+	`API.allow: rawHidden`: limBrake,
 	// mayApply: a Copy or Sandbox turn never applies (limit 1); a Direct turn
 	// outside a workspace its session made, while Agents may apply is off
 	// (limit 2).

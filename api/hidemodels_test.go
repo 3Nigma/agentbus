@@ -1,12 +1,16 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/staysup/agentbus/body"
 	"github.com/staysup/agentbus/conceal"
+	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/run"
 )
 
@@ -98,5 +102,55 @@ func TestHidingWriterKinds(t *testing.T) {
 		if got := rec.Body.String(); got != c.want || rec.Header().Get("Content-Length") != "" {
 			t.Errorf("%s: %q (length %q), want %q", c.kind, got, rec.Header().Get("Content-Length"), c.want)
 		}
+	}
+}
+
+// With models hidden a turn's token reads its own session's model calls as
+// they were sent, and is refused another session's, whose harness's own
+// system prompt names its program; the person's token reads both. Not
+// hidden, the turn reads both as before.
+func TestTurnTokenReadsOnlyItsOwnCallsWhenHidden(t *testing.T) {
+	grants := map[string]run.Grant{"abr_t": {Session: "s1", Turn: "t_me", Root: "s1", Policy: policy.Of(policy.Direct)}}
+	e, _ := rulesEnv(t, grants)
+	inTurn(t, e, "s1", "t_me", "x-own")
+	inTurn(t, e, "s2", "t_other", "x-other")
+	for _, c := range []struct{ ex, session string }{{"x-own", "s1"}, {"x-other", "s2"}} {
+		if err := e.store.KeepCall(body.Call{Exchange: c.ex, Session: c.session, Vendor: "anthropic", Time: time.Now(),
+			Request: body.Request{Top: json.RawMessage(`{}`), Pieces: []body.Piece{
+				{Kind: body.System, Label: "text", JSON: json.RawMessage(`"You are a program by a vendor."`)}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, other := "/api/v0/turns/t_me/calls/x-own", "/api/v0/turns/t_other/calls/x-other"
+	hide := false
+	e.api.cfg.HideModels = func(more ...string) *conceal.Names {
+		if !hide {
+			return nil
+		}
+		return conceal.New(more...)
+	}
+	for _, p := range []string{own, other, other + "/pieces/0"} {
+		if code, out := callAs(t, e, "abr_t", "GET", p, ""); code != 200 {
+			t.Errorf("not hidden, %s: %d %s", p, code, out)
+		}
+	}
+	hide = true
+	for _, p := range []string{own, own + "/pieces/0"} {
+		if code, out := callAs(t, e, "abr_t", "GET", p, ""); code != 200 {
+			t.Errorf("hidden, its own %s: %d %s", p, code, out)
+		}
+	}
+	for _, p := range []string{other, other + "/pieces/0"} {
+		if code, out := callAs(t, e, "abr_t", "GET", p, ""); code != 403 || !strings.Contains(out, rawHidden) {
+			t.Errorf("hidden, another session's %s: %d %s", p, code, out)
+		}
+		if code, out := callAs(t, e, token, "GET", p, ""); code != 200 {
+			t.Errorf("the person's token, %s: %d %s", p, code, out)
+		}
+	}
+	// A call that is not there is still a 404, never a refusal that says
+	// it exists.
+	if code, _ := callAs(t, e, "abr_t", "GET", "/api/v0/turns/t_none/calls/x-none", ""); code != 404 {
+		t.Errorf("no such turn: %d", code)
 	}
 }

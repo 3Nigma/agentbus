@@ -73,6 +73,11 @@ type route struct {
 	// through call_api), but a route safe to serve as a tool stays open to a
 	// custom tool. A route that ships a default tool is wrappable regardless.
 	wrappable bool
+	// rawBodies marks a route that serves a model call's request or reply as
+	// it was sent: the harness's own system prompt and tool definitions, which
+	// say which program and vendor made it. With [context] hide_models on, a
+	// turn's token reads these only for its own session (hidemodels.go).
+	rawBodies bool
 	serve     func(a *API, w http.ResponseWriter, r *http.Request, id string)
 }
 
@@ -420,19 +425,21 @@ var routes = slices.Concat([]route{
 		summary: "Read a model call",
 		doc:     "Everything one model call of the turn sent, piece by piece, with sizes, and its reply.\n\n" + callContextDoc,
 		query:   []param{{name: "full", doc: "false leaves out each piece's json, for sizes and labels only. true when absent."}},
-		replies: []reply{ok(200, store.CallContext{}, "The call's request."), badRequest,
+		replies: []reply{ok(200, store.CallContext{}, "The call's request."), badRequest, rawRefused,
 			fail(404, "The turn has no such call, or no request body is stored for it."), storeFailed},
-		at:    atTurn,
-		serve: callOfTurn((*API).callContext)},
+		at:        atTurn,
+		rawBodies: true,
+		serve:     callOfTurn((*API).callContext)},
 	{method: "GET", path: "/api/v0/turns/{id}/calls/{call}/pieces/{n}", op: "callPiece", action: run.ActRead,
 		idDoc:   turnIDDoc,
 		tag:     "Turns",
 		summary: "Read a call's piece",
 		doc:     "One piece of a model call's request, or its reply, byte for byte.\n\n" + callPieceDoc,
-		replies: []reply{{status: 200, doc: "The piece's bytes, exactly as stored.", raw: true},
+		replies: []reply{{status: 200, doc: "The piece's bytes, exactly as stored.", raw: true}, rawRefused,
 			fail(404, "The turn has no such call, no request body is stored for it, it has no piece n, or no reply is kept."), storeFailed},
-		at:    atTurn,
-		serve: callOfTurn((*API).callPiece)},
+		at:        atTurn,
+		rawBodies: true,
+		serve:     callOfTurn((*API).callPiece)},
 
 	{method: "POST", path: "/api/v0/workspaces", op: "createWorkspace", action: run.ActWorkspaceCreate,
 		tag:     "Workspaces",

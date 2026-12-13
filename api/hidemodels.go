@@ -10,11 +10,39 @@ package api
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/staysup/agentbus/conceal"
+	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/run"
 )
+
+// rawHidden is the refusal of a turn's token that asks for another session's
+// model call while models are hidden. Fixed wording.
+const rawHidden = "the person's settings hide models: this route shows another agent's requests as they were sent, " +
+	"so a turn reads it only for its own session"
+
+// rawRefused is that refusal in a route's replies.
+var rawRefused = fail(403, "With [context] hide_models on, a turn token asked for a call of a session other than its own.")
+
+// anotherSessionsCalls says turn id, of g's request r on a rawBodies route,
+// is not in g's own session while the policy hides models: r is refused. A
+// turn that cannot be found is not refused here; the handler says 404.
+func (a *API) anotherSessionsCalls(r *http.Request, id string, g run.Grant) (bool, error) {
+	if a.cfg.HideModels == nil || a.cfg.HideModels() == nil {
+		return false, nil
+	}
+	session, err := a.sessionOfTurn(id, r.URL.Query().Get("session"))
+	if errors.Is(err, queue.ErrNotFound) || (err == nil && session == "") {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return session != g.Session, nil
+}
 
 // hidingModels is a writer that hides models in what it is given for w, when
 // the policy hides them now; else nil. The caller calls finish once the
