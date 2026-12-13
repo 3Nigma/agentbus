@@ -203,7 +203,7 @@ func (q *Queue) deliverResult(team, onID, toSession string, maker Maker, j Job, 
 		}
 	}
 	spec := Spec{Session: ids.SessionID(toSession), Workspace: ids.WorkspaceID(dt.Workspace), FolderRef: dt.FolderRef, Folders: dt.Folders, Machine: dt.Machine,
-		Isolate: dt.Isolate, Mode: dt.Mode, Fork: dt.Fork, Prompt: ResultPrompt(j, c, reply, name, q.hiddenModels(j.Spec.Model))}
+		Isolate: dt.Isolate, Mode: dt.Mode, Fork: dt.Fork, Prompt: ResultPrompt(j, c, reply, name, q.hiddenModels(j))}
 	// The reply runs on the asking turn's agent. An on registered by the main
 	// token names no asking turn (askingTurn ""); then it runs on the agent
 	// that did the work (the subject's own), so the delivery still has one.

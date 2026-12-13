@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -400,6 +401,26 @@ func TestResultPromptHidesModels(t *testing.T) {
 		if !strings.Contains(hidden, want) {
 			t.Errorf("hidden, the result lacks %q:\n%s", want, hidden)
 		}
+	}
+}
+
+// A turn that named no model ran on its agent's, kept on the job: a
+// delivered result hides that one too, though the agent may run another
+// since (CodeRabbit on #449, 2026-12-13).
+func TestHiddenModelsTakeTheJobsAgentModel(t *testing.T) {
+	q := &Queue{}
+	if q.hiddenModels(Job{}) != nil {
+		t.Fatal("no hide set, yet names")
+	}
+	var got []string
+	q.HideModelsWith(func(more ...string) *conceal.Names { got = more; return conceal.New(more...) })
+	n := q.hiddenModels(Job{Spec: Spec{AgentModel: "m-agent-4"}})
+	if !slices.Equal(got, []string{"m-agent-4"}) || n.Text("m-agent-4") != conceal.Marker {
+		t.Errorf("hide got %v", got)
+	}
+	q.hiddenModels(Job{Spec: Spec{Model: "m-turn-3", AgentModel: "m-agent-4"}})
+	if !slices.Equal(got, []string{"m-turn-3", "m-agent-4"}) {
+		t.Errorf("hide got %v", got)
 	}
 }
 
