@@ -12,32 +12,39 @@ import (
 	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/run"
+	"github.com/staysup/agentbus/settings"
 )
 
-// With models hidden a turn's token lists the agents with no harness,
-// access or model, and no model name in their words; the person's token
-// lists them whole. With them not hidden, a turn's token lists them as
-// before, byte for byte.
+// setHide turns [context] hide_models on or off in db, and keeps the rules
+// as a turn starting now takes them: their version, for its grant.
+func setHide(t *testing.T, db *settings.DB, on bool) settings.Version {
+	t.Helper()
+	if _, _, err := settings.ChangePolicy(db, settings.Policy{Context: settings.Context{HideModels: &on}}, settings.Any); err != nil {
+		t.Fatal(err)
+	}
+	return keep(t, db)
+}
+
+// With models hidden in the rules its turn started under, a turn's token
+// lists the agents with no harness, access or model, and no model name in
+// their words; the person's token lists them whole. A turn that started
+// before the person turned it on reads as before, byte for byte, as does one
+// that starts after it is turned off (O2.4).
 func TestTurnTokenReadsNoModelWhenHidden(t *testing.T) {
-	grants := map[string]run.Grant{"abr_t": {Session: "s1", Turn: "t_1", Root: "s1"}}
-	e, _ := rulesEnv(t, grants)
+	grants := map[string]run.Grant{}
+	e, db := rulesEnv(t, grants)
 	withAgents(t, e)
 	saveAgent(t, e, "POST", "/api/v0/agents",
 		`{"name":"reviewer","harness":"codex","access":"api","model":"m-secret-1","mode":"copy","description":"reviews; runs m-secret-1"}`)
-	hide := false
-	e.api.cfg.HideModels = func(more ...string) *conceal.Names {
-		if !hide {
-			return nil
-		}
-		return conceal.New(append(more, "m-secret-1")...)
-	}
+	e.api.cfg.ModelNames = func(more ...string) *conceal.Names { return conceal.New(append(more, "m-secret-1")...) }
+	grants["abr_before"] = run.Grant{Session: "s1", Turn: "t_before", Root: "s1", Rules: setHide(t, db, false)}
 
-	_, shown := callAs(t, e, "abr_t", "GET", "/api/v0/agents", "")
+	_, shown := callAs(t, e, "abr_before", "GET", "/api/v0/agents", "")
 	if !strings.Contains(shown, "m-secret-1") || !strings.Contains(shown, `"harness"`) {
 		t.Fatalf("not hidden, the list lacks the model: %s", shown)
 	}
-	hide = true
-	code, hidden := callAs(t, e, "abr_t", "GET", "/api/v0/agents", "")
+	grants["abr_after"] = run.Grant{Session: "s1", Turn: "t_after", Root: "s1", Rules: setHide(t, db, true)}
+	code, hidden := callAs(t, e, "abr_after", "GET", "/api/v0/agents", "")
 	if code != 200 {
 		t.Fatalf("hidden: %d %s", code, hidden)
 	}
@@ -51,16 +58,20 @@ func TestTurnTokenReadsNoModelWhenHidden(t *testing.T) {
 	if !strings.Contains(hidden, `"reviewer"`) || !strings.Contains(hidden, "reviews; runs "+conceal.Marker) || !strings.Contains(hidden, `"tools":true`) {
 		t.Errorf("the agent's name and words are gone: %s", hidden)
 	}
+	// A turn that was running when the person turned it on keeps its rules.
+	if _, running := callAs(t, e, "abr_before", "GET", "/api/v0/agents", ""); running != shown {
+		t.Errorf("the running turn's list changed:\n got %s\nwant %s", running, shown)
+	}
 	if _, own := callAs(t, e, token, "GET", "/api/v0/agents", ""); own != shown {
 		t.Errorf("the person's token reads another list:\n got %s\nwant %s", own, shown)
 	}
 	// The way an agent reads it: call_api, through the tool server.
-	if text := resultText(callAPI(t, e, "abr_t", "GET", "/api/v0/agents", "")); strings.Contains(text, "m-secret-1") ||
+	if text := resultText(callAPI(t, e, "abr_after", "GET", "/api/v0/agents", "")); strings.Contains(text, "m-secret-1") ||
 		strings.Contains(text, `"model"`) || !strings.Contains(text, `"reviewer"`) {
 		t.Errorf("call_api reads %s", text)
 	}
-	hide = false
-	if _, again := callAs(t, e, "abr_t", "GET", "/api/v0/agents", ""); again != shown {
+	grants["abr_off"] = run.Grant{Session: "s1", Turn: "t_off", Root: "s1", Rules: setHide(t, db, false)}
+	if _, again := callAs(t, e, "abr_off", "GET", "/api/v0/agents", ""); again != shown {
 		t.Errorf("turned off, the list changed:\n got %s\nwant %s", again, shown)
 	}
 }
@@ -110,8 +121,8 @@ func TestHidingWriterKinds(t *testing.T) {
 // system prompt names its program; the person's token reads both. Not
 // hidden, the turn reads both as before.
 func TestTurnTokenReadsOnlyItsOwnCallsWhenHidden(t *testing.T) {
-	grants := map[string]run.Grant{"abr_t": {Session: "s1", Turn: "t_me", Root: "s1", Policy: policy.Of(policy.Direct)}}
-	e, _ := rulesEnv(t, grants)
+	grants := map[string]run.Grant{}
+	e, db := rulesEnv(t, grants)
 	inTurn(t, e, "s1", "t_me", "x-own")
 	inTurn(t, e, "s2", "t_other", "x-other")
 	for _, c := range []struct{ ex, session string }{{"x-own", "s1"}, {"x-other", "s2"}} {
@@ -122,19 +133,17 @@ func TestTurnTokenReadsOnlyItsOwnCallsWhenHidden(t *testing.T) {
 		}
 	}
 	own, other := "/api/v0/turns/t_me/calls/x-own", "/api/v0/turns/t_other/calls/x-other"
-	hide := false
-	e.api.cfg.HideModels = func(more ...string) *conceal.Names {
-		if !hide {
-			return nil
-		}
-		return conceal.New(more...)
+	e.api.cfg.ModelNames = func(more ...string) *conceal.Names { return conceal.New(more...) }
+	turn := func(rules settings.Version) {
+		grants["abr_t"] = run.Grant{Session: "s1", Turn: "t_me", Root: "s1", Policy: policy.Of(policy.Direct), Rules: rules}
 	}
+	turn(setHide(t, db, false))
 	for _, p := range []string{own, other, other + "/pieces/0"} {
 		if code, out := callAs(t, e, "abr_t", "GET", p, ""); code != 200 {
 			t.Errorf("not hidden, %s: %d %s", p, code, out)
 		}
 	}
-	hide = true
+	turn(setHide(t, db, true))
 	for _, p := range []string{own, own + "/pieces/0"} {
 		if code, out := callAs(t, e, "abr_t", "GET", p, ""); code != 200 {
 			t.Errorf("hidden, its own %s: %d %s", p, code, out)

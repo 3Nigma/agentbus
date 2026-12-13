@@ -1110,7 +1110,7 @@ func start(c config) (*service, error) {
 		Queue: q, Jobs: runnerJobs, Engine: eng, TurnWait: c.turnWait, Agents: saved, Settings: cfgStore,
 		Tools: toolReg, Logf: svcLog.Printf}
 	if names != nil {
-		acfg.HideModels = names.hidden
+		acfg.ModelNames = names.names
 	}
 	if q != nil {
 		acfg.Subscriptions = subs

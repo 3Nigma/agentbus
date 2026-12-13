@@ -31,7 +31,7 @@ var rawRefused = fail(403, "With [context] hide_models on, a turn token asked fo
 // is not in g's own session while the policy hides models: r is refused. A
 // turn that cannot be found is not refused here; the handler says 404.
 func (a *API) anotherSessionsCalls(r *http.Request, id string, g run.Grant) (bool, error) {
-	if a.cfg.HideModels == nil || a.cfg.HideModels() == nil {
+	if !a.hidesModels(g) {
 		return false, nil
 	}
 	session, err := a.sessionOfTurn(id, r.URL.Query().Get("session"))
@@ -44,18 +44,26 @@ func (a *API) anotherSessionsCalls(r *http.Request, id string, g run.Grant) (boo
 	return session != g.Session, nil
 }
 
+// hidesModels says the rules g's turn started under hide models: those its
+// calls to the API are all decided by (rulesOf, O2.4), so turning the
+// setting on or off reaches the next turn, never a running one. Rules that
+// cannot be used hide: the door refuses the request anyway.
+func (a *API) hidesModels(g run.Grant) bool {
+	if a.cfg.ModelNames == nil {
+		return false
+	}
+	p, err := a.rulesOf(g)
+	return err != nil || p.HideModels()
+}
+
 // hidingModels is a writer that hides models in what it is given for w, when
-// the policy hides them now; else nil. The caller calls finish once the
-// route has answered.
-func (a *API) hidingModels(w http.ResponseWriter) *hidingWriter {
-	if a.cfg.HideModels == nil {
+// g's rules hide them; else nil. The caller calls finish once the route has
+// answered.
+func (a *API) hidingModels(w http.ResponseWriter, g run.Grant) *hidingWriter {
+	if !a.hidesModels(g) {
 		return nil
 	}
-	names := a.cfg.HideModels()
-	if names == nil {
-		return nil
-	}
-	return &hidingWriter{w: w, names: names}
+	return &hidingWriter{w: w, names: a.cfg.ModelNames()}
 }
 
 // hidingWriter holds a reply until it is whole, then writes it with its
