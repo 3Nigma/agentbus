@@ -44,6 +44,7 @@ apply = false
 
 [context]
 history_budget = 0.4         # the share of the model's window a turn's history is kept within
+hide_models = false          # an agent never learns which model another agent runs on
 
 [workspaces]
 put_away_after_minutes = 30  # minutes a settled copy stays quiet before it is put away; 0 is off
@@ -94,6 +95,7 @@ type Policy struct {
 // left out; once read from a store each is set.
 type Context struct {
 	HistoryBudget *float64 `toml:"history_budget" json:"history_budget,omitempty" doc:"AgentBus's own history budget: the share (above 0, at most 1) of the model's window that the history own replay builds for a turn is kept within, by shortening older turns in frozen steps (long tool results and tool inputs to stubs the agent can fetch back, then the oldest turns to AgentBus's summary). On Claude, a step also leaves out the signed thinking after the first message it changed, which Claude checks each block against. Kept well below where every harness compacts, so a harness rarely compacts. 1 turns the budget off in practice. Absent in a PUT: 0.4."`
+	HideModels    *bool    `toml:"hide_models" json:"hide_models,omitempty" doc:"Keeps each agent from learning which model or harness another agent runs on, so agents judge each other's work by the work alone. On, a turn's token reads no harness, access or model in any reply (GET /api/v0/agents, a turn's diff and context among them), known model names in replies and errors read [model hidden], another session's model calls and record are refused, and a delivered result names the agent but not its model. An agent still knows its own model from its harness, and the person sees everything. Off by default. Absent in a PUT: false."`
 }
 
 // AgentAPI says what a turn token may call ([agent_api]). A pointer is a key
@@ -118,6 +120,12 @@ func (p Policy) HistoryBudget() float64 {
 		return *v
 	}
 	return DefaultHistoryBudget
+}
+
+// HideModels says whether an agent's turn is kept from learning which model
+// another agent runs on ([context] hide_models).
+func (p Policy) HideModels() bool {
+	return p.Context.HideModels != nil && *p.Context.HideModels
 }
 
 // PutAwayAfter is how long a settled workspace stays quiet before its copy is
@@ -177,6 +185,10 @@ func (p *Policy) fill() {
 	if p.Context.HistoryBudget == nil {
 		b := DefaultHistoryBudget
 		p.Context.HistoryBudget = &b
+	}
+	if p.Context.HideModels == nil {
+		off := false
+		p.Context.HideModels = &off
 	}
 }
 
@@ -417,6 +429,7 @@ func FormatPolicy(p Policy) []byte {
 		"limits.max_cost_usd_per_tree":      *p.Limits.MaxCostUSDPerTree,
 		"agent_api.apply":                   *p.AgentAPI.Apply,
 		"context.history_budget":            *p.Context.HistoryBudget,
+		"context.hide_models":               *p.Context.HideModels,
 		"workspaces.put_away_after_minutes": *p.Workspaces.PutAwayAfterMinutes,
 	}
 	var out bytes.Buffer
