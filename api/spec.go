@@ -26,12 +26,13 @@ import (
 	"github.com/getkin/kin-openapi/openapi3gen"
 
 	"github.com/staysup/agentbus/body"
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/settings"
 )
 
-const specIntro = "agentbus runs on your machine, between your coding agents and their vendors. " +
+var specIntro = "agentbus runs on your machine, between your coding agents and their vendors. " +
 	"It stores each step of their work as an event. This API reads those events, starts agents, " +
 	"and takes a program's own events.\n\n" +
 	"This document is generated from the code at startup, and it is the contract. " +
@@ -54,6 +55,8 @@ const specIntro = "agentbus runs on your machine, between your coding agents and
 	"A result it asks for comes back to a session as a later turn. The token stops working when the turn's child exits. " +
 	"An asked turn finds who asked it in its instructions and in its own turn's origin. " +
 	"Its copy does not hold the asker's unapplied changes: read them through this API.\n" +
+	"- With `[context] hide_models` on, a turn's token reads every reply without the fields that name a model, a harness, a vendor or an access " +
+	"(" + hiddenFieldList + ", and `agent` where it names a harness). So no reply requires them, though the person's token always gets them.\n" +
 	"- On loopback, the default, the `Host` must be `127.0.0.1`, `localhost` or `[::1]` with the service's port, or the answer is 403. " +
 	"On another address, such as `0.0.0.0`, any `Host` is accepted and the token is the guard.\n" +
 	"- A browser page from any origin may call the API: CORS answers `Access-Control-Allow-Origin: *` and allows `Authorization`. " +
@@ -589,6 +592,7 @@ func describe(runner bool) (*openapi3.T, error) {
 		doc.Tags = append(doc.Tags, &openapi3.Tag{Name: t.name, Description: t.doc})
 		tagged[t.name] = 0
 	}
+	bodies := map[string]bool{} // the request bodies' schemas (hiddenNotRequired)
 	for _, rt := range routes {
 		if rt.self != runner {
 			continue
@@ -661,6 +665,7 @@ func describe(runner bool) (*openapi3.T, error) {
 			if err != nil {
 				return nil, err
 			}
+			bodies[strings.TrimPrefix(ref.Ref, "#/components/schemas/")] = true
 			op.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(!rt.bodyOpt).WithJSONSchemaRef(ref)}
 		}
 		for _, r := range rt.replies {
@@ -734,8 +739,37 @@ func describe(runner bool) (*openapi3.T, error) {
 		if err := c.kindSchemas(); err != nil {
 			return nil, err
 		}
+		c.hiddenNotRequired(bodies)
 	}
 	return doc, nil
+}
+
+// hiddenFieldList names conceal.Fields for the intro: `model`, `harness`, ...
+var hiddenFieldList = func() string {
+	q := make([]string, len(conceal.Fields))
+	for i, f := range conceal.Fields {
+		q[i] = "`" + f + "`"
+	}
+	return strings.Join(q, ", ")
+}()
+
+// hiddenNotRequired requires, in no schema but a request body's, a field a
+// turn's token may read without ([context] hide_models): conceal.Fields, and
+// agent, which names a harness in the record's turns, events and sessions.
+// A client that checks a reply against its schema then takes the hidden
+// reply too. bodies names the request bodies' schemas, which keep theirs.
+func (c *components) hiddenNotRequired(bodies map[string]bool) {
+	for name, sr := range c.schemas {
+		if bodies[name] || sr == nil || sr.Value == nil {
+			continue
+		}
+		sr.Value.Required = slices.DeleteFunc(sr.Value.Required, func(f string) bool {
+			return f == "agent" || slices.Contains(conceal.Fields, f)
+		})
+		if len(sr.Value.Required) == 0 {
+			sr.Value.Required = nil
+		}
+	}
 }
 
 // replyKey names an error reply by its status and words.
