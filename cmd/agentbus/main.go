@@ -1109,6 +1109,9 @@ func start(c config) (*service, error) {
 		BaseURL: baseURL, Origin: c.origin, Hosts: c.hosts, Getenv: c.getenvOr(), Build: build(debug.ReadBuildInfo()),
 		Queue: q, Jobs: runnerJobs, Engine: eng, TurnWait: c.turnWait, Agents: saved, Settings: cfgStore,
 		Tools: toolReg, Logf: svcLog.Printf}
+	if names != nil {
+		acfg.HideModels = names.hidden
+	}
 	if q != nil {
 		acfg.Subscriptions = subs
 		acfg.Models = modelSources(c, subs)

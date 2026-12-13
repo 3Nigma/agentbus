@@ -1,0 +1,129 @@
+package api
+
+// [context] hide_models: what a turn's token reads names no model, harness,
+// vendor or access of any agent (conceal). The person's own tokens, the
+// cockpit's among them, read everything. Every way an agent reaches the API
+// (call_api, the apps' steps, the tool server) is a request with its turn's
+// token, so the one writer here covers them all: a JSON reply is read through
+// conceal.JSON whole, an event stream line by line, other text through
+// conceal.Text. Other bytes, such as a file's, pass as they are.
+
+import (
+	"bytes"
+	"net/http"
+	"strings"
+
+	"github.com/staysup/agentbus/conceal"
+)
+
+// hidingModels is a writer that hides models in what it is given for w, when
+// the policy hides them now; else nil. The caller calls finish once the
+// route has answered.
+func (a *API) hidingModels(w http.ResponseWriter) *hidingWriter {
+	if a.cfg.HideModels == nil {
+		return nil
+	}
+	names := a.cfg.HideModels()
+	if names == nil {
+		return nil
+	}
+	return &hidingWriter{w: w, names: names}
+}
+
+// hidingWriter holds a reply until it is whole, then writes it with its
+// models hidden; an event stream it passes on a line at a time, so it still
+// streams.
+type hidingWriter struct {
+	w     http.ResponseWriter
+	names *conceal.Names
+	code  int
+	kind  string // the reply's Content-Type, without parameters
+	body  bytes.Buffer
+	line  []byte // an event stream's line not yet ended
+}
+
+func (h *hidingWriter) Header() http.Header { return h.w.Header() }
+
+// Unwrap lets http.ResponseController reach the connection's own writer.
+func (h *hidingWriter) Unwrap() http.ResponseWriter { return h.w }
+
+func (h *hidingWriter) WriteHeader(code int) {
+	if h.code != 0 {
+		return
+	}
+	h.code = code
+	kind, _, _ := strings.Cut(h.w.Header().Get("Content-Type"), ";")
+	h.kind = strings.ToLower(strings.TrimSpace(kind))
+	if h.streams() {
+		h.w.Header().Del("Content-Length")
+		h.w.WriteHeader(code)
+	}
+}
+
+func (h *hidingWriter) Write(b []byte) (int, error) {
+	if h.code == 0 {
+		h.WriteHeader(http.StatusOK)
+	}
+	if !h.streams() {
+		return h.body.Write(b)
+	}
+	h.line = append(h.line, b...)
+	for {
+		i := bytes.IndexByte(h.line, '\n')
+		if i < 0 {
+			break
+		}
+		if _, err := h.w.Write(h.eventLine(h.line[:i+1])); err != nil {
+			return len(b), err
+		}
+		h.line = h.line[i+1:]
+	}
+	return len(b), nil
+}
+
+// Flush passes an event stream's lines on as they are written.
+func (h *hidingWriter) Flush() {
+	if f, ok := h.w.(http.Flusher); ok && h.streams() {
+		f.Flush()
+	}
+}
+
+func (h *hidingWriter) streams() bool { return h.kind == "text/event-stream" }
+
+// eventLine is one line of an event stream with its models hidden: a data
+// line's JSON as JSON, any other line as text.
+func (h *hidingWriter) eventLine(l []byte) []byte {
+	if rest, ok := bytes.CutPrefix(l, []byte("data:")); ok {
+		end := bytes.TrimRight(rest, "\r\n")
+		lead := len(end) - len(bytes.TrimLeft(end, " "))
+		out := append([]byte("data:"), end[:lead]...)
+		out = append(out, bytes.TrimRight(h.names.JSON(end[lead:]), "\n")...)
+		return append(out, rest[len(end):]...)
+	}
+	return []byte(h.names.Text(string(l)))
+}
+
+// finish writes the held reply, with its models hidden.
+func (h *hidingWriter) finish() {
+	if h.code == 0 {
+		// The route wrote nothing: a 200 with no body, as net/http says.
+		h.WriteHeader(http.StatusOK)
+	}
+	if h.streams() {
+		if len(h.line) > 0 {
+			_, _ = h.w.Write(h.eventLine(h.line))
+		}
+		return
+	}
+	body := h.body.Bytes()
+	switch {
+	case len(body) == 0:
+	case h.kind == "application/json" || strings.HasSuffix(h.kind, "+json") || h.kind == "application/x-ndjson":
+		body = h.names.JSON(body)
+	case strings.HasPrefix(h.kind, "text/"):
+		body = []byte(h.names.Text(string(body)))
+	}
+	h.w.Header().Del("Content-Length")
+	h.w.WriteHeader(h.code)
+	_, _ = h.w.Write(body)
+}

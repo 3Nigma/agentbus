@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"github.com/staysup/agentbus/agents"
 	"github.com/staysup/agentbus/blobs"
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/ids"
@@ -130,6 +131,10 @@ type Config struct {
 	// Models are where GET /api/v0/harnesses/{id}/models reads each list.
 	// Nil: it lists none.
 	Models *ModelSources
+	// HideModels says, when asked, the model names a turn's token may not
+	// read ([context] hide_models): nil when the policy does not hide models
+	// now (hidemodels.go). Nil: nothing is hidden.
+	HideModels func(more ...string) *conceal.Names
 
 	// Settings hold the policy and the instructions. The policy's
 	// [agent_api] says what a turn token may call and its [limits] cap the
@@ -454,6 +459,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		defer a.keyReqs.add(g.KeyID, cancel)()
 		r = r.WithContext(ctx)
+	}
+	// A turn's token reads no model of any agent when the policy hides them.
+	if g.Turn != "" {
+		if hw := a.hidingModels(w); hw != nil {
+			defer hw.finish()
+			w = hw
+		}
 	}
 	a.route(w, r, g)
 }
