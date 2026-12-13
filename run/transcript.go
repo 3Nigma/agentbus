@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/store"
 )
@@ -52,11 +53,21 @@ const (
 
 // transcript is the context for a turn of session that gets the earlier turns
 // as text, for a prompt of promptLen bytes, opening with head. It is "" when
-// the session has no earlier turn with words in it.
-func (e *Engine) transcript(session string, promptLen int, head string) (string, error) {
+// the session has no earlier turn with words in it. hide, when the policy
+// hides models ([context] hide_models), names no earlier agent's harness or
+// model and hides model names in what they were asked and replied.
+func (e *Engine) transcript(session string, promptLen int, head string, hide bool) (string, error) {
 	turns, err := e.cfg.Store.Transcript(session)
 	if err != nil {
 		return "", err
+	}
+	var names *conceal.Names
+	if hide {
+		ids := harness.KnownModels()
+		for _, t := range turns {
+			ids = append(ids, t.Model)
+		}
+		names = conceal.New(ids...)
 	}
 	budget := TranscriptMax
 	if room := MaxPrompt - promptLen; room < budget {
@@ -76,7 +87,11 @@ func (e *Engine) transcript(session string, promptLen int, head string) (string,
 			// A turn that ran no model: what it ran, as every history shows it.
 			part = "--- Turn " + strconv.Itoa(i+1) + ", a command line ran ---\n" + store.RanText(t.Turn, t.Ran) + "\n"
 		} else {
-			part = transcriptTurn(i+1, e.agentLabel(t.AgentID, t.Agent, t.Model), t.Prompt, t.PromptCut, t.Reply, t.ReplyCut)
+			if hide {
+				part = transcriptTurn(i+1, e.hiddenLabel(t.AgentID), names.Text(t.Prompt), t.PromptCut, names.Text(t.Reply), t.ReplyCut)
+			} else {
+				part = transcriptTurn(i+1, e.agentLabel(t.AgentID, t.Agent, t.Model), t.Prompt, t.PromptCut, t.Reply, t.ReplyCut)
+			}
 		}
 		if used+len(part) > budget {
 			break
@@ -171,4 +186,15 @@ func (e *Engine) agentLabel(id, harnessName, model string) string {
 		name += " (model " + model + ")"
 	}
 	return name
+}
+
+// hiddenLabel names an earlier turn's agent when models are hidden: its saved
+// agent's name, never its harness or model.
+func (e *Engine) hiddenLabel(id string) string {
+	if id != "" && e.cfg.AgentName != nil {
+		if name := e.cfg.AgentName(id); name != "" {
+			return name
+		}
+	}
+	return "an agent"
 }

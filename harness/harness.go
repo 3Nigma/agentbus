@@ -719,6 +719,25 @@ func Get(name string) (Harness, bool) {
 // All is every harness turns can start, in the order they are listed.
 func All() []Harness { return registry }
 
+// KnownModels is every model id an access of a harness turns can start
+// offers, each once: the names [context] hide_models hides, with the models
+// saved agents and the price table name.
+func KnownModels() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range registry {
+		for _, a := range h.Info().Access {
+			for _, m := range a.Models {
+				if m != "" && !seen[m] {
+					seen[m] = true
+					out = append(out, m)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // StateDir is one folder a harness keeps state in, and the paths in it it
 // writes. Env is the variable the harness reads the folder from (CODEX_HOME,
 // XDG_DATA_HOME), or "" when none moves it; Default is the folder, relative

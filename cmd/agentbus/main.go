@@ -594,6 +594,7 @@ func start(c config) (*service, error) {
 	// 0.4 and before once (settings.Upgrade). A runner reads the server's,
 	// through the runner protocol, so every runner follows one policy.
 	var cfgStore settings.Store
+	var names *modelNames // the model names hidden from agents (hidemodels.go); nil in a runner
 	var remote *settings.Remote
 	var sdb *settings.DB
 	var upgraded settings.Report
@@ -745,6 +746,9 @@ func start(c config) (*service, error) {
 		// A turn that continues one whose vendor could not be reached runs
 		// on its session's agent as it is then (queue/retry.go).
 		q.ReadRetryAgentWith(sessionAgentOf(st, saved))
+		// A delivered result names no model when the policy hides models.
+		names = newModelNames(cfgStore, saved)
+		q.HideModelsWith(names.hidden)
 		if c.retryFirst > 0 {
 			q.SetRetry(queue.RetryPolicy{First: c.retryFirst, Most: 8 * c.retryFirst, Tries: queue.DefaultRetry.Tries})
 		}

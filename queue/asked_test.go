@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/ids"
+	"github.com/staysup/agentbus/workspace"
 )
 
 func asked(session, turn, root string, depth int) Links {
@@ -251,7 +253,7 @@ func TestDeliver(t *testing.T) {
 // start says why. (B15: no review verdict in the prompt — a review is a turn.)
 func TestResultPrompt(t *testing.T) {
 	p := ResultPrompt(Job{ID: "job_1", Kind: KindTurn, State: Finished, Spec: Spec{AgentID: "codex", Model: "m-1"},
-		Result: json.RawMessage(`{"session":"rs"}`)}, nil, "", func(id string) string { return map[string]string{"codex": "Codex"}[id] })
+		Result: json.RawMessage(`{"session":"rs"}`)}, nil, "", func(id string) string { return map[string]string{"codex": "Codex"}[id] }, nil)
 	for _, want := range []string{"the turn you asked for", "Agent: Codex (id codex, model m-1)", "Session: rs"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("result prompt lacks %q:\n%s", want, p)
@@ -259,10 +261,10 @@ func TestResultPrompt(t *testing.T) {
 	}
 	// The reply is read from the record and passed in; a reply past the cap is cut.
 	long := strings.Repeat("x", MaxResultReply+100)
-	if p := ResultPrompt(Job{Kind: KindTurn, State: Finished, Result: json.RawMessage(`{"session":"s"}`)}, nil, long, nil); strings.Contains(p, long) || !strings.Contains(p, "cut here") {
+	if p := ResultPrompt(Job{Kind: KindTurn, State: Finished, Result: json.RawMessage(`{"session":"s"}`)}, nil, long, nil, nil); strings.Contains(p, long) || !strings.Contains(p, "cut here") {
 		t.Error("a long reply was not cut")
 	}
-	p = ResultPrompt(Job{Kind: KindTurn, State: Failed, Reason: ReasonSetup, Result: json.RawMessage(`{"refused":"no such agent"}`)}, nil, "", nil)
+	p = ResultPrompt(Job{Kind: KindTurn, State: Failed, Reason: ReasonSetup, Result: json.RawMessage(`{"refused":"no such agent"}`)}, nil, "", nil, nil)
 	if !strings.Contains(p, "failed (setup)") || !strings.Contains(p, "Error: no such agent") {
 		t.Errorf("refused prompt:\n%s", p)
 	}
@@ -376,11 +378,35 @@ func TestAskedRetryAcrossTurns(t *testing.T) {
 // session named by control, and no IsReview leaf — the asked-work tree and caps
 // cover a review exactly as they cover any asked turn.
 
+// With models hidden a delivered result names the agent but not its model,
+// and hides model names in its reason, error, paths and reply. Without, it
+// is as it always was.
+func TestResultPromptHidesModels(t *testing.T) {
+	j := Job{ID: "job_1", Kind: KindTurn, State: Failed, Reason: "m-secret-1 refused", Spec: Spec{AgentID: "a_1", Model: "m-secret-1"},
+		Result: json.RawMessage(`{"session":"rs","folder":"/w/m-secret-1","error":"model m-secret-1 not found"}`)}
+	c := &workspace.Changes{Count: 1, Files: []workspace.Change{{Path: "notes/m-secret-1.md", Change: "added"}}}
+	name := func(string) string { return "reviewer" }
+	shown := ResultPrompt(j, c, "As M-Secret-1, I found two bugs.", name, nil)
+	if !strings.Contains(shown, "Agent: reviewer (id a_1, model m-secret-1)") {
+		t.Errorf("not hidden, the result lacks the model:\n%s", shown)
+	}
+	hidden := ResultPrompt(j, c, "As M-Secret-1, I found two bugs.", name, conceal.New("m-secret-1"))
+	if strings.Contains(strings.ToLower(hidden), "m-secret-1") {
+		t.Errorf("hidden, the result names the model:\n%s", hidden)
+	}
+	for _, want := range []string{"Agent: reviewer (id a_1)\n", "As [model hidden], I found two bugs.", "Error: model [model hidden] not found",
+		"notes/[model hidden].md", "([model hidden] refused)"} {
+		if !strings.Contains(hidden, want) {
+			t.Errorf("hidden, the result lacks %q:\n%s", want, hidden)
+		}
+	}
+}
+
 // However large a delivered result, the prompt stays bounded and holds no NUL
 // byte, so its turn can start.
 func TestResultPromptBounded(t *testing.T) {
 	p := ResultPrompt(Job{Kind: KindTurn, State: Finished,
-		Result: json.RawMessage(`{"error":"` + strings.Repeat("e", 100000) + `"}`)}, nil, strings.Repeat("y\x00", 50000), nil)
+		Result: json.RawMessage(`{"error":"` + strings.Repeat("e", 100000) + `"}`)}, nil, strings.Repeat("y\x00", 50000), nil, nil)
 	if len(p) > MaxResultPrompt+100 || strings.IndexByte(p, 0) >= 0 {
 		t.Fatalf("prompt of %d bytes, NUL %v", len(p), strings.IndexByte(p, 0) >= 0)
 	}

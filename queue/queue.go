@@ -34,6 +34,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/staysup/agentbus/applied"
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/workspace"
@@ -1120,6 +1121,9 @@ type Queue struct {
 	retry       RetryPolicy
 	retryLimits func() (Limits, error)
 	retryAgent  AgentOf
+	// hide is the model names a delivered result is kept from naming
+	// (HideModelsWith); nil hides none.
+	hide func(more ...string) *conceal.Names
 }
 
 // By says who asked for a job, by the kind of token it came with (the

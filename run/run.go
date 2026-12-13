@@ -561,7 +561,7 @@ func (e *Engine) Start(req Request) (*Turn, error) {
 	continuity, context := "", ""
 	if h, ok := harness.Get(req.Harness); ok && !h.Info().NoModel {
 		var err error
-		if context, err = e.transcript(id, len(req.Prompt), transcriptRanHead); err != nil {
+		if context, err = e.transcript(id, len(req.Prompt), transcriptRanHead, e.hidesModels(req)); err != nil {
 			e.runs.release(nil, id)
 			return nil, storeFailed
 		}
@@ -582,6 +582,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	if !SessionShape.MatchString(session) {
 		return nil, refuse(http.StatusBadRequest, "session must match "+SessionShape.String())
 	}
+	hide := e.hidesModels(req)
 	c, err := e.cfg.Store.Continuation(session)
 	if err != nil {
 		return nil, storeFailed
@@ -651,7 +652,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 		// decides it (store.Session.Resumable shows the same rule).
 		return fail(refuse(http.StatusConflict, notMade))
 	} else if agent != c.Harness || (continuity == ByReplay && !(replayLayout(agent, access) && replayLayout(c.Harness, c.Access))) {
-		if continuity, context, err = e.asText(session, len(req.Prompt), transcriptHead); err != nil {
+		if continuity, context, err = e.asText(session, len(req.Prompt), transcriptHead, hide); err != nil {
 			return fail(storeFailed)
 		}
 	}
@@ -691,7 +692,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 				// No history will ever be rebuilt for that turn, so waiting
 				// cannot help: the turn gets the earlier turns as text, as on
 				// a switch of agent, and the session goes on.
-				if continuity, context, err = e.asText(session, len(req.Prompt), transcriptLostHead); err != nil {
+				if continuity, context, err = e.asText(session, len(req.Prompt), transcriptLostHead, hide); err != nil {
 					return fail(storeFailed)
 				}
 			default:
@@ -713,7 +714,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 		case !c.ResumeStale:
 			head = transcriptRanHead
 		}
-		if continuity, context, err = e.asText(session, len(req.Prompt), head); err != nil {
+		if continuity, context, err = e.asText(session, len(req.Prompt), head, hide); err != nil {
 			return fail(storeFailed)
 		}
 	}
@@ -732,13 +733,13 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	nowSessionHome := req.Copy && wallHome(agent)
 	if continuity == ByResume && c.ResumeID != "" && (nowSessionHome || c.ResumeSessionHome) {
 		if nowSessionHome != c.ResumeSessionHome {
-			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead); err != nil {
+			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead, hide); err != nil {
 				return fail(storeFailed)
 			}
 		}
 	} else if continuity == ByResume && c.ResumeID != "" && e.cfg.Homes != "" {
 		if _, clean := e.ownHome(session); resumeElsewhere(clean, e.cfg.Personal, req.OwnLogin, c.ResumeOwnLogin) {
-			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead); err != nil {
+			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead, hide); err != nil {
 				return fail(storeFailed)
 			}
 		}
@@ -759,7 +760,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 			}
 		}
 		if c.ResumeID == "" || used {
-			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead); err != nil {
+			if continuity, context, err = e.asText(session, len(req.Prompt), transcriptRanHead, hide); err != nil {
 				return fail(storeFailed)
 			}
 		}
@@ -789,8 +790,8 @@ func (e *Engine) next(req Request) (*Turn, error) {
 // Its continuity is ByTranscript only when there is text to give; with none
 // it is "", as on a first turn, so the record never says transcript for a
 // turn that was shown nothing.
-func (e *Engine) asText(session string, promptLen int, head string) (continuity, context string, err error) {
-	if context, err = e.transcript(session, promptLen, head); err != nil || context == "" {
+func (e *Engine) asText(session string, promptLen int, head string, hide bool) (continuity, context string, err error) {
+	if context, err = e.transcript(session, promptLen, head, hide); err != nil || context == "" {
 		return "", "", err
 	}
 	return ByTranscript, context, nil

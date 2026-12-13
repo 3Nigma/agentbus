@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/staysup/agentbus/conceal"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/workspace"
@@ -202,7 +203,7 @@ func (q *Queue) deliverResult(team, onID, toSession string, maker Maker, j Job, 
 		}
 	}
 	spec := Spec{Session: ids.SessionID(toSession), Workspace: ids.WorkspaceID(dt.Workspace), FolderRef: dt.FolderRef, Folders: dt.Folders, Machine: dt.Machine,
-		Isolate: dt.Isolate, Mode: dt.Mode, Fork: dt.Fork, Prompt: ResultPrompt(j, c, reply, name)}
+		Isolate: dt.Isolate, Mode: dt.Mode, Fork: dt.Fork, Prompt: ResultPrompt(j, c, reply, name, q.hiddenModels(j.Spec.Model))}
 	// The reply runs on the asking turn's agent. An on registered by the main
 	// token names no asking turn (askingTurn ""); then it runs on the agent
 	// that did the work (the subject's own), so the delivery still has one.
@@ -434,8 +435,10 @@ const MaxResultPrompt = 32 << 10
 // ResultPrompt is the prompt of the turn that delivers job j's result: who
 // did the work, how it ended, where, what it changed (c), and its final reply,
 // or a review's verdict and findings. It says that AgentBus wrote it, not the
-// person. name gives a saved agent's name; nil names it by id.
-func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string) string) string {
+// person. name gives a saved agent's name; nil names it by id. hide, when the
+// policy hides models ([context] hide_models), leaves out the agent's model
+// and reads every other line through it; nil hides nothing.
+func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string) string, hide *conceal.Names) string {
 	if j.Kind == KindExec {
 		return CommandPrompt(j)
 	}
@@ -462,7 +465,7 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	if agent == "" {
 		agent = "the session's own agent"
 	}
-	if j.Spec.Model != "" {
+	if j.Spec.Model != "" && hide == nil {
 		about = append(about, "model "+j.Spec.Model)
 	}
 	fmt.Fprintf(&b, "Agent: %s", short(agent))
@@ -472,17 +475,17 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	b.WriteString("\n")
 	state := TurnState(j.State)
 	if j.Reason != "" {
-		state += " (" + j.Reason + ")"
+		state += " (" + hide.Text(j.Reason) + ")"
 	}
 	fmt.Fprintf(&b, "Turn: %s, %s\n", j.Turn, state)
 	if s := resultSession(j); s != "" {
 		fmt.Fprintf(&b, "Session: %s\n", s)
 	}
 	if r.Folder != "" {
-		fmt.Fprintf(&b, "Folder: %s\n", short(r.Folder))
+		fmt.Fprintf(&b, "Folder: %s\n", short(hide.Text(r.Folder)))
 	}
 	if msg := firstOf(r.Refused, r.Error); msg != "" {
-		fmt.Fprintf(&b, "Error: %s\n", short(msg))
+		fmt.Fprintf(&b, "Error: %s\n", short(hide.Text(msg)))
 	}
 	b.WriteString(unreachedLine(j))
 	if c != nil {
@@ -492,13 +495,13 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 				b.WriteString("- (more; the list stops here)\n")
 				break
 			}
-			fmt.Fprintf(&b, "- %s (%s)\n", short(f.Path), short(f.Change))
+			fmt.Fprintf(&b, "- %s (%s)\n", short(hide.Text(f.Path)), short(f.Change))
 		}
 		if c.Truncated && len(c.Files) <= MaxResultFiles {
 			b.WriteString("- (more; the list stops here)\n")
 		}
 	}
-	if reply != "" {
+	if reply = hide.Text(reply); reply != "" {
 		b.WriteString("\nIts final reply:\n\n")
 		if len(reply) > MaxResultReply {
 			reply = strings.ToValidUTF8(reply[:MaxResultReply], "") + "\n(cut here; the whole reply is in its session)"

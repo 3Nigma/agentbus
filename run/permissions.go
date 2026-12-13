@@ -77,6 +77,22 @@ func (e *Engine) settingsFor(t turn) (settings.Snapshot, error) {
 	return s, nil
 }
 
+// hidesModels says the policy req's turn runs under hides other agents'
+// models ([context] hide_models): control's rules for the turn, or this
+// engine's own settings now. A policy that cannot be read hides nothing here:
+// it refuses the turn before it starts (settingsFor).
+func (e *Engine) hidesModels(req Request) bool {
+	if req.RulesError != nil {
+		return false
+	}
+	if req.Settings != nil {
+		s, err := settings.FromRunner(*req.Settings)
+		return err == nil && s.Policy.HideModels()
+	}
+	s, err := e.settingsNow()
+	return err == nil && s.Policy.HideModels()
+}
+
 func (e *Engine) settingsNow() (settings.Snapshot, error) {
 	if e.cfg.Settings == nil {
 		return settings.Snapshot{Policy: settings.DefaultPolicy(), Instructions: settings.DefaultInstructions,

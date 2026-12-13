@@ -49,7 +49,7 @@ func TestTranscript(t *testing.T) {
 	turnWith(t, st, 2, "", "codex", "gpt-x", "which word?", "OSPREY-9")
 	turnWith(t, st, 3, "a_gone", "claude", "", "stopped early", "")
 	for _, head := range []string{transcriptHead, transcriptLostHead} {
-		got, err := e.transcript("s", 10, head)
+		got, err := e.transcript("s", 10, head, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestTranscriptBudget(t *testing.T) {
 		turnWith(t, st, i, "", "claude", "m", "q"+string(rune('0'+i)), big)
 	}
 	for _, head := range []string{transcriptHead, transcriptLostHead} {
-		got, err := e.transcript("s", 10, head)
+		got, err := e.transcript("s", 10, head, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,8 +88,31 @@ func TestTranscriptBudget(t *testing.T) {
 			!strings.Contains(got, " earlier turns are left out: they do not fit.]") || !strings.Contains(got, " [… cut]") {
 			t.Errorf("transcript kept the wrong turns or marks:\n%.600s", got)
 		}
-		if got, _ := e.transcript("s", MaxPrompt-100, head); got != "" {
+		if got, _ := e.transcript("s", MaxPrompt-100, head, false); got != "" {
 			t.Errorf("a prompt near MaxPrompt still got %d bytes of transcript", len(got))
 		}
+	}
+}
+
+// With models hidden the transcript names each earlier agent by its saved
+// name alone, or as "an agent", never by harness or model, and hides the
+// models' names in what was asked and replied. A saved name is the person's
+// own words and is kept.
+func TestTranscriptHidesModels(t *testing.T) {
+	e, st := transcriptEngine(t, map[string]string{"a_1": "reviewer"})
+	turnWith(t, st, 1, "a_1", "claude", "m-secret-1", "are you m-secret-1?", "yes, M-Secret-1 here")
+	turnWith(t, st, 2, "", "codex", "gpt-x-9", "which model?", "gpt-x-9")
+	got, err := e.transcript("s", 10, transcriptHead, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := transcriptHead +
+		"--- Turn 1, the person to reviewer ---\nare you [model hidden]?\n\n" +
+		"--- Turn 1, reviewer replied ---\nyes, [model hidden] here\n\n" +
+		"--- Turn 2, the person to an agent ---\nwhich model?\n\n" +
+		"--- Turn 2, an agent replied ---\n[model hidden]\n\n" +
+		transcriptFoot
+	if got != want {
+		t.Errorf("transcript\n got %q\nwant %q", got, want)
 	}
 }
