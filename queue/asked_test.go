@@ -379,8 +379,9 @@ func TestAskedRetryAcrossTurns(t *testing.T) {
 // cover a review exactly as they cover any asked turn.
 
 // With models hidden a delivered result names the agent but not its model,
-// and hides model names in its reason, error, paths and reply. Without, it
-// is as it always was.
+// and hides model names in its reason, error, paths and reply, and vendor
+// words in the agent's own words but not in a file name. Without, it is as
+// it always was.
 func TestResultPromptHidesModels(t *testing.T) {
 	j := Job{ID: "job_1", Kind: KindTurn, State: Failed, Reason: "m-secret-1 refused", Spec: Spec{AgentID: "a_1", Model: "m-secret-1"},
 		Result: json.RawMessage(`{"session":"rs","folder":"/w/m-secret-1","error":"model m-secret-1 not found"}`)}
@@ -390,11 +391,11 @@ func TestResultPromptHidesModels(t *testing.T) {
 	if !strings.Contains(shown, "Agent: reviewer (id a_1, model m-secret-1)") {
 		t.Errorf("not hidden, the result lacks the model:\n%s", shown)
 	}
-	hidden := ResultPrompt(j, c, "As M-Secret-1, I found two bugs.", name, conceal.New("m-secret-1"))
+	hidden := ResultPrompt(j, c, "As M-Secret-1, an OpenAI model, I found two bugs in CLAUDE.md.", name, conceal.New("m-secret-1").WithVendors("OpenAI", "claude"))
 	if strings.Contains(strings.ToLower(hidden), "m-secret-1") {
 		t.Errorf("hidden, the result names the model:\n%s", hidden)
 	}
-	for _, want := range []string{"Agent: reviewer (id a_1)\n", "As [model hidden], I found two bugs.", "Error: model [model hidden] not found",
+	for _, want := range []string{"Agent: reviewer (id a_1)\n", "As [model hidden], an [vendor hidden] model, I found two bugs in CLAUDE.md.", "Error: model [model hidden] not found",
 		"notes/[model hidden].md", "([model hidden] refused)"} {
 		if !strings.Contains(hidden, want) {
 			t.Errorf("hidden, the result lacks %q:\n%s", want, hidden)

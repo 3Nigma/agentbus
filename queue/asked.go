@@ -436,8 +436,10 @@ const MaxResultPrompt = 32 << 10
 // did the work, how it ended, where, what it changed (c), and its final reply,
 // or a review's verdict and findings. It says that AgentBus wrote it, not the
 // person. name gives a saved agent's name; nil names it by id. hide, when the
-// policy hides models ([context] hide_models), leaves out the agent's model
-// and reads every other line through it; nil hides nothing.
+// policy hides models ([context] hide_models), leaves out the agent's model,
+// reads the folder and paths through hide.Text, and the agent's own words
+// (its reply, error and reason) through hide.Reply, which also hides vendor
+// and harness words; nil hides nothing.
 func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string) string, hide *conceal.Names) string {
 	if j.Kind == KindExec {
 		return CommandPrompt(j)
@@ -475,7 +477,7 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	b.WriteString("\n")
 	state := TurnState(j.State)
 	if j.Reason != "" {
-		state += " (" + hide.Text(j.Reason) + ")"
+		state += " (" + hide.Reply(j.Reason) + ")"
 	}
 	fmt.Fprintf(&b, "Turn: %s, %s\n", j.Turn, state)
 	if s := resultSession(j); s != "" {
@@ -485,7 +487,7 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 		fmt.Fprintf(&b, "Folder: %s\n", short(hide.Text(r.Folder)))
 	}
 	if msg := firstOf(r.Refused, r.Error); msg != "" {
-		fmt.Fprintf(&b, "Error: %s\n", short(hide.Text(msg)))
+		fmt.Fprintf(&b, "Error: %s\n", short(hide.Reply(msg)))
 	}
 	b.WriteString(unreachedLine(j))
 	if c != nil {
@@ -501,7 +503,7 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 			b.WriteString("- (more; the list stops here)\n")
 		}
 	}
-	if reply = hide.Text(reply); reply != "" {
+	if reply = hide.Reply(reply); reply != "" {
 		b.WriteString("\nIts final reply:\n\n")
 		if len(reply) > MaxResultReply {
 			reply = strings.ToValidUTF8(reply[:MaxResultReply], "") + "\n(cut here; the whole reply is in its session)"

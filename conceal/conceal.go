@@ -43,7 +43,14 @@ var Fields = []string{
 // changes once made.
 type Names struct {
 	re *regexp.Regexp
+	// vendors are the words Reply hides beside the names: each id's vendor
+	// prefix and family word, and any WithVendors adds. vre matches them.
+	vendors []string
+	vre     *regexp.Regexp
 }
+
+// VendorMarker is what a hidden vendor or harness word reads as in Reply.
+const VendorMarker = "[vendor hidden]"
 
 // parts splits a model id into the parts it is written with.
 var parts = regexp.MustCompile(`[-_. /:]+`)
@@ -52,10 +59,16 @@ var parts = regexp.MustCompile(`[-_. /:]+`)
 const dated = `(?:[-_. ]?(?:\d{8}|\d{4}-\d{2}-\d{2}))?`
 
 // New makes the names of ids. An id with a vendor's prefix
-// (anthropic/claude-opus-5-5) is also known without it.
+// (anthropic/claude-opus-5-5) is also known without it, and with it is
+// hidden whole, prefix and all.
 func New(ids ...string) *Names {
 	seen := map[string]bool{}
-	var alts []string
+	var alts, prefixes, vendors []string
+	vendor := func(w string) {
+		if w != "" && !slices.Contains(vendors, w) {
+			vendors = append(vendors, w)
+		}
+	}
 	add := func(ps []string) {
 		if !hideable(ps) {
 			return
@@ -73,23 +86,108 @@ func New(ids ...string) *Names {
 	for _, id := range ids {
 		id = strings.ToLower(strings.TrimSpace(id))
 		if i := strings.LastIndexByte(id, '/'); i >= 0 {
+			if p := id[:i]; p != "" && !slices.Contains(prefixes, p) {
+				prefixes = append(prefixes, p)
+				vendor(p)
+			}
 			id = id[i+1:]
 		}
 		ps := slices.DeleteFunc(parts.Split(id, -1), func(s string) bool { return s == "" })
 		add(ps)
+		// The family word an id starts with (claude, gpt, gemini) says
+		// whose model it is: Reply hides it on its own.
+		if len(ps) >= 2 && len(ps[0]) >= 3 && isWord(ps[0]) {
+			vendor(ps[0])
+		}
 		// Without its first part, when what is left begins with a word of
 		// its own: opus 5.5, never 5.5 alone.
 		if len(ps) >= 3 && len(ps[1]) >= 3 && isWord(ps[1]) {
 			add(ps[1:])
 		}
 	}
-	if len(alts) == 0 {
-		return &Names{}
+	n := &Names{}
+	if len(alts) > 0 {
+		// The longest first: regexp takes the first alternative that
+		// matches, so gpt-5.5-codex is hidden whole, not as gpt-5.5 and
+		// -codex.
+		longestFirst(alts)
+		prefix := ""
+		if len(prefixes) > 0 {
+			quoted := make([]string, len(prefixes))
+			for i, p := range prefixes {
+				quoted[i] = regexp.QuoteMeta(p)
+			}
+			longestFirst(quoted)
+			prefix = `(?:(?:` + strings.Join(quoted, "|") + `)/)?`
+		}
+		n.re = regexp.MustCompile(`(?i)\b` + prefix + `(?:` + strings.Join(alts, "|") + `)` + dated + `\b`)
 	}
-	// The longest first: regexp takes the first alternative that matches,
-	// so gpt-5.5-codex is hidden whole, not as gpt-5.5 and -codex.
+	return n.WithVendors(vendors...)
+}
+
+func longestFirst(alts []string) {
 	slices.SortStableFunc(alts, func(a, b string) int { return len(b) - len(a) })
-	return &Names{re: regexp.MustCompile(`(?i)\b(?:` + strings.Join(alts, "|") + `)` + dated + `\b`)}
+}
+
+// WithVendors is n that also hides, in Reply, each of words: a vendor's or a
+// harness's name, such as OpenAI or Claude Code. Text and JSON are as n's.
+func (n *Names) WithVendors(words ...string) *Names {
+	out := &Names{}
+	if n != nil {
+		out.re = n.re
+		out.vendors = slices.Clone(n.vendors)
+	}
+	for _, w := range words {
+		w = strings.ToLower(strings.TrimSpace(w))
+		if w != "" && !slices.Contains(out.vendors, w) {
+			out.vendors = append(out.vendors, w)
+		}
+	}
+	if len(out.vendors) == 0 {
+		return out
+	}
+	alts := make([]string, len(out.vendors))
+	for i, w := range out.vendors {
+		alts[i] = strings.Join(strings.Fields(regexp.QuoteMeta(w)), `\s+`)
+	}
+	longestFirst(alts)
+	out.vre = regexp.MustCompile(`(?i)\b(?:` + strings.Join(alts, "|") + `)\b`)
+	return out
+}
+
+// pathy are the characters that, next to a vendor word, make it part of a
+// file, a folder, an import or a name in code (CLAUDE.md, .claude/,
+// github.com/openai/openai-go, claude-code): Reply leaves those alone.
+const pathy = "./\\_-@:~"
+
+// Reply is s, another agent's words (its reply or its error), with each
+// model name read as Marker, as Text does, and each vendor or harness word
+// standing on its own read as VendorMarker. A word that is part of a path, a
+// file name or code is kept.
+func (n *Names) Reply(s string) string {
+	s = n.Text(s)
+	if n == nil || n.vre == nil || s == "" {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range n.vre.FindAllStringIndex(s, -1) {
+		if (m[0] > 0 && strings.ContainsRune(pathy, rune(s[m[0]-1]))) ||
+			(m[1] < len(s) && strings.ContainsRune(pathy, rune(s[m[1]])) && !endsSentence(s, m[1])) {
+			continue
+		}
+		b.WriteString(s[last:m[0]])
+		b.WriteString(VendorMarker)
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// endsSentence says the character at i, next to a word, ends a sentence or
+// a clause: a full stop or a colon followed by a space or the end.
+func endsSentence(s string, i int) bool {
+	return (s[i] == '.' || s[i] == ':') && (i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\n')
 }
 
 // hideable says a name of these parts may be hidden: more than one part, or

@@ -15,7 +15,7 @@ import (
 
 // secretReply is a vendor's streamed reply from model m-secret-1 that names
 // itself.
-var secretReply = strings.NewReplacer("claude-x", "m-secret-1", "Noted: kiwi.", "As M-Secret-1, the work is done.").Replace(streamedReply)
+var secretReply = strings.NewReplacer("claude-x", "m-secret-1", "Noted: kiwi.", "As M-Secret-1, an Anthropic model, the work is done.").Replace(streamedReply)
 
 // askHidden runs, across processes (control and a separate runner), a turn
 // that asks another agent to work on model m-secret-1, whose vendor's reply
@@ -71,7 +71,7 @@ func askHidden(t *testing.T, hide bool) (prompt, asking, work string) {
 // its reply as it was: the test's model and reply reach the result.
 func TestXProcShownModelReachesTheAsker(t *testing.T) {
 	prompt, _, _ := askHidden(t, false)
-	if !strings.Contains(prompt, "model m-secret-1") || !strings.Contains(prompt, "As M-Secret-1, the work is done.") {
+	if !strings.Contains(prompt, "model m-secret-1") || !strings.Contains(prompt, "As M-Secret-1, an Anthropic model, the work is done.") {
 		t.Fatalf("the delivered result:\n%s", prompt)
 	}
 }
@@ -80,7 +80,7 @@ func TestXProcShownModelReachesTheAsker(t *testing.T) {
 // is nowhere in it, nor in what the asking turn's token read.
 func TestXProcHiddenModelNeverReachesTheAsker(t *testing.T) {
 	prompt, asking, _ := askHidden(t, true)
-	if !strings.Contains(prompt, "[AgentBus] This message is from AgentBus") || !strings.Contains(prompt, "As [model hidden], the work is done.") {
+	if !strings.Contains(prompt, "[AgentBus] This message is from AgentBus") || !strings.Contains(prompt, "As [model hidden], an [vendor hidden] model, the work is done.") {
 		t.Fatalf("the delivered result:\n%s", prompt)
 	}
 	for what, s := range map[string]string{"the delivered result": prompt, "the asking turn's POST /api/v0/turns": asking} {

@@ -101,7 +101,7 @@ func TestTranscriptBudget(t *testing.T) {
 func TestTranscriptHidesModels(t *testing.T) {
 	e, st := transcriptEngine(t, map[string]string{"a_1": "reviewer"})
 	turnWith(t, st, 1, "a_1", "claude", "m-secret-1", "are you m-secret-1?", "yes, M-Secret-1 here")
-	turnWith(t, st, 2, "", "codex", "gpt-x-9", "which model?", "gpt-x-9")
+	turnWith(t, st, 2, "", "codex", "gpt-x-9", "which model?", "gpt-x-9, run by Codex; see codex/notes.md")
 	got, err := e.transcript("s", 10, transcriptHead, true)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func TestTranscriptHidesModels(t *testing.T) {
 		"--- Turn 1, the person to reviewer ---\nare you [model hidden]?\n\n" +
 		"--- Turn 1, reviewer replied ---\nyes, [model hidden] here\n\n" +
 		"--- Turn 2, the person to an agent ---\nwhich model?\n\n" +
-		"--- Turn 2, an agent replied ---\n[model hidden]\n\n" +
+		"--- Turn 2, an agent replied ---\n[model hidden], run by [vendor hidden]; see codex/notes.md\n\n" +
 		transcriptFoot
 	if got != want {
 		t.Errorf("transcript\n got %q\nwant %q", got, want)

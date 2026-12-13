@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -718,6 +719,28 @@ func Get(name string) (Harness, bool) {
 
 // All is every harness turns can start, in the order they are listed.
 func All() []Harness { return registry }
+
+// KnownVendors is the words that name a harness or whose model it runs:
+// each harness's name and label (codex, Claude Code), and the name of the API
+// key it takes (anthropic, openai, gemini), each once. [context] hide_models
+// hides them in another agent's words.
+func KnownVendors() []string {
+	var out []string
+	add := func(w string) {
+		if w != "" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	for _, h := range registry {
+		info := h.Info()
+		add(info.Name)
+		add(info.Label)
+		if info.APIKey != nil {
+			add(info.APIKey.Name)
+		}
+	}
+	return out
+}
 
 // KnownModels is every model id an access of a harness turns can start
 // offers, each once: the names [context] hide_models hides, with the models

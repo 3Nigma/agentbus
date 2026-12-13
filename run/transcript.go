@@ -55,7 +55,8 @@ const (
 // as text, for a prompt of promptLen bytes, opening with head. It is "" when
 // the session has no earlier turn with words in it. hide, when the policy
 // hides models ([context] hide_models), names no earlier agent's harness or
-// model and hides model names in what they were asked and replied.
+// model, hides model names in what they were asked, and model, vendor and
+// harness names in what they replied.
 func (e *Engine) transcript(session string, promptLen int, head string, hide bool) (string, error) {
 	turns, err := e.cfg.Store.Transcript(session)
 	if err != nil {
@@ -67,7 +68,7 @@ func (e *Engine) transcript(session string, promptLen int, head string, hide boo
 		for _, t := range turns {
 			ids = append(ids, t.Model)
 		}
-		names = conceal.New(ids...)
+		names = conceal.New(ids...).WithVendors(harness.KnownVendors()...)
 	}
 	budget := TranscriptMax
 	if room := MaxPrompt - promptLen; room < budget {
@@ -88,7 +89,7 @@ func (e *Engine) transcript(session string, promptLen int, head string, hide boo
 			part = "--- Turn " + strconv.Itoa(i+1) + ", a command line ran ---\n" + store.RanText(t.Turn, t.Ran) + "\n"
 		} else {
 			if hide {
-				part = transcriptTurn(i+1, e.hiddenLabel(t.AgentID), names.Text(t.Prompt), t.PromptCut, names.Text(t.Reply), t.ReplyCut)
+				part = transcriptTurn(i+1, e.hiddenLabel(t.AgentID), names.Text(t.Prompt), t.PromptCut, names.Reply(t.Reply), t.ReplyCut)
 			} else {
 				part = transcriptTurn(i+1, e.agentLabel(t.AgentID, t.Agent, t.Model), t.Prompt, t.PromptCut, t.Reply, t.ReplyCut)
 			}

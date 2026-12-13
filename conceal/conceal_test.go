@@ -20,7 +20,7 @@ func TestTextHidesEachWayANameIsWritten(t *testing.T) {
 		"o3",
 	} {
 		got := n.Text("ran on " + s + ".")
-		if got != "ran on "+Marker+"." && got != "ran on anthropic/"+Marker+"." {
+		if got != "ran on "+Marker+"." {
 			t.Errorf("Text(%q) = %q", s, got)
 		}
 	}
@@ -104,5 +104,34 @@ func TestJSONKeepsASchemasProperties(t *testing.T) {
 	want := `{"name":"start_agent","inputSchema":{"type":"object","properties":{"model":{"type":"string","description":"such as ` + Marker + `"},"prompt":{"type":"string"}},"required":["prompt"]}}`
 	if got := string(n.JSON([]byte(in))); got != want {
 		t.Errorf("JSON:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Reply also hides each vendor and harness word standing on its own: the
+// ids' prefixes and family words, and the words WithVendors adds. A word in
+// a path, a file name, an import or a name in code is kept, and Text never
+// hides one.
+func TestReplyHidesVendorWords(t *testing.T) {
+	n := New("anthropic/claude-sonnet-5-5", "gpt-5.5").WithVendors("OpenAI", "Claude Code", "codex")
+	for in, want := range map[string]string{
+		"As an OpenAI model, I agree.":            "As an " + VendorMarker + " model, I agree.",
+		"I am Claude, made by Anthropic.":         "I am " + VendorMarker + ", made by " + VendorMarker + ".",
+		"Claude Code ran it; GPT did not.":        VendorMarker + " ran it; " + VendorMarker + " did not.",
+		"I am codex:":                             "I am " + VendorMarker + ":",
+		"see CLAUDE.md and .claude/settings.json": "see CLAUDE.md and .claude/settings.json",
+		"import github.com/openai/openai-go":      "import github.com/openai/openai-go",
+		"run claude-code or codex_cli":            "run claude-code or codex_cli",
+		"anthropic/claude-sonnet-5-5 wrote it":    Marker + " wrote it",
+	} {
+		if got := n.Reply(in); got != want {
+			t.Errorf("Reply(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := n.Text("As an OpenAI model"); got != "As an OpenAI model" {
+		t.Errorf("Text hid a vendor word: %q", got)
+	}
+	var none *Names
+	if got := none.Reply("OpenAI"); got != "OpenAI" {
+		t.Errorf("nil Reply = %q", got)
 	}
 }

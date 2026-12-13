@@ -167,7 +167,9 @@ From before [0.6.11](https://github.com/StaysUp/agentbus/releases/tag/v0.6.11): 
   it writes. A model's name you put in an agent's name or description, or in a prompt, is kept:
   name agents for their job, such as `reviewer`, not `gpt-reviewer`. The starter agents are named
   for their harness (Claude Code, Codex): rename them too. A one-word name such as `opus` is
-  never hidden, since it is also an ordinary word.
+  never hidden, since it is also an ordinary word. Vendor and harness words (OpenAI, Claude, Codex)
+  are hidden only in another agent's reply and error, and never in a path or file name there, such
+  as `CLAUDE.md`.
 - **After an upgrade, new turns wait for the running ones.** The runner on the old build finishes
   the turns it is running, takes no new ones, then hands over to the new build. Upgrade when no
   long turn is running.

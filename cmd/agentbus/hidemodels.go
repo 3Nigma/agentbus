@@ -15,7 +15,8 @@ import (
 // learning about another agent: nil when the policy does not hide models
 // ([context] hide_models), else every model AgentBus knows of: each
 // harness's lists, each saved agent's model, the price table's, and more
-// (the model of the turn at hand). A policy that cannot be read hides: what
+// (the model of the turn at hand), with the harnesses' and vendors' words
+// for another agent's own words (conceal.Names.Reply). A policy that cannot be read hides: what
 // it would have said is not known. The last set made is kept while the names
 // stay the same, so a run of requests compiles them once.
 type modelNames struct {
@@ -52,7 +53,7 @@ func (m *modelNames) hidden(more ...string) *conceal.Names {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.last == nil || m.key != key {
-		m.key, m.last = key, conceal.New(ids...)
+		m.key, m.last = key, conceal.New(ids...).WithVendors(harness.KnownVendors()...)
 	}
 	return m.last
 }
