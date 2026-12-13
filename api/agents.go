@@ -10,6 +10,7 @@ import (
 
 	"github.com/staysup/agentbus/agents"
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/ids"
 )
 
@@ -30,6 +31,7 @@ type SavedAgent struct {
 	Access      string      `json:"access" doc:"How the harness reaches its model: subscription (the tool's own login on the machine that runs the turn), openrouter (the key set in Settings, or else one from an environment variable) api (the vendor's API key set in Settings), or a provider: xai (the xAI API key set in Settings)."`
 	Model       string      `json:"model,omitempty" doc:"The model, passed as --model. Absent: the harness's own default."`
 	KeyEnv      string      `json:"key_env,omitempty" doc:"For openrouter: the name of the environment variable, where control runs, that holds the key while no key is set in Settings. GET /api/v0/subscriptions env_keys says whether it is set. Never the key."`
+	Tools       bool        `json:"tools" doc:"True when the agent's turns get AgentBus's tools (ask_agent, review_turn, run_command, call_api): its harness's tools in GET /api/v0/harnesses. Only such an agent can read the record, so only it can be a reviewer. Shown when [context] hide_models hides the harness."`
 	Mode        string      `json:"mode" doc:"What the agent may do, and every session of it: direct (acts as you: works where it is pointed, the folder as it is too, and may apply), copy (works in its own copy; you apply) or sandbox (its own copy, under the permission rules, which decide what it may run and reach). A copy or sandbox agent always works in a copy, and a sandbox agent in a sandbox workspace: a turn of it in a workspace that gives more room (one that works in the folder as it is, or a copy one for a sandbox agent) is refused with 409. Whoever opens a session never picks it. An agent saved before 0.6.15 took the mode of its latest session, or copy when it had none."`
 	Created     time.Time   `json:"created"`
 	Updated     time.Time   `json:"updated"`
@@ -52,8 +54,12 @@ const (
 )
 
 func (a *API) saved(ag agents.Agent) SavedAgent {
+	tools := false
+	if h, ok := harness.Get(ag.Harness); ok {
+		tools = h.Info().ToolServer
+	}
 	return SavedAgent{ID: ag.ID, Name: ag.Name, Description: ag.Description, Owner: ag.Owner, Harness: ag.Harness, Access: ag.Access, Model: ag.Model,
-		KeyEnv: ag.KeyEnv, Mode: ag.Mode, Created: ag.Created, Updated: ag.Updated}
+		KeyEnv: ag.KeyEnv, Tools: tools, Mode: ag.Mode, Created: ag.Created, Updated: ag.Updated}
 }
 
 func (a *API) listSaved(w http.ResponseWriter, r *http.Request) {

@@ -103,6 +103,11 @@ back to you too.
 AgentBus agents are not your harness's own agents or subagents. To have another agent check your
 work, ask for a review of your turn with `review_turn`, then end your turn.
 
+The person may hide which model each agent runs on. Then `GET /api/v0/agents` names no harness,
+access or model, and a model's name reads `[model hidden]`. Choose an agent by its name and
+description, pick a reviewer other than the agent that did the work, and take one whose `tools` is
+true: only those can read your work and reply with findings.
+
 ## Long commands
 
 A command that takes minutes, such as a gate, belongs to AgentBus, not to your turn. Hand it over

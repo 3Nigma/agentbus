@@ -48,7 +48,7 @@ func TestTurnTokenReadsNoModelWhenHidden(t *testing.T) {
 			t.Errorf("a turn's token reads %s: %s", leak, hidden)
 		}
 	}
-	if !strings.Contains(hidden, `"reviewer"`) || !strings.Contains(hidden, "reviews; runs "+conceal.Marker) {
+	if !strings.Contains(hidden, `"reviewer"`) || !strings.Contains(hidden, "reviews; runs "+conceal.Marker) || !strings.Contains(hidden, `"tools":true`) {
 		t.Errorf("the agent's name and words are gone: %s", hidden)
 	}
 	if _, own := callAs(t, e, token, "GET", "/api/v0/agents", ""); own != shown {
