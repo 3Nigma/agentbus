@@ -94,6 +94,15 @@ func New(ids ...string) *Names {
 		}
 		ps := slices.DeleteFunc(parts.Split(id, -1), func(s string) bool { return s == "" })
 		add(ps)
+		// The id as it is written, too: an id may hold a character the
+		// spellings above split on and never join with, such as the : of
+		// acme/custom7:free (run.ModelShape allows it).
+		if hideable(ps) {
+			if lit := regexp.QuoteMeta(id); !seen[lit] {
+				seen[lit] = true
+				alts = append(alts, lit)
+			}
+		}
 		// The family word an id starts with (claude, gpt, gemini) says
 		// whose model it is: Reply hides it on its own.
 		if len(ps) >= 2 && len(ps[0]) >= 3 && isWord(ps[0]) {
@@ -161,27 +170,145 @@ func (n *Names) WithVendors(words ...string) *Names {
 const pathy = "./\\_-@:~"
 
 // Reply is s, another agent's words (its reply or its error), with each
-// model name read as Marker, as Text does, and each vendor or harness word
-// standing on its own read as VendorMarker. A word that is part of a path, a
-// file name or code is kept.
+// model name read as Marker, as Prose does, and each vendor or harness word
+// standing on its own read as VendorMarker. A vendor word that is part of a
+// path, a file name or code (a fenced block or a `span`) is kept: package
+// openai and codex --version are code, not who wrote it. A model name in code
+// is still hidden: `claude-opus-5-5` names the model all the same.
 func (n *Names) Reply(s string) string {
-	s = n.Text(s)
+	s = n.Prose(s)
 	if n == nil || n.vre == nil || s == "" {
 		return s
 	}
+	code := codeRanges(s)
+	return replaceKept(s, n.vre, VendorMarker, func(m []int) bool {
+		return inRanges(code, m[0]) ||
+			(m[0] > 0 && strings.ContainsRune(pathy, rune(s[m[0]-1]))) ||
+			(m[1] < len(s) && strings.ContainsRune(pathy, rune(s[m[1]])) && !endsSentence(s, m[1]))
+	})
+}
+
+// Prose is s with each model name read as Marker, as Text does, but a name
+// that is part of a path or a file name is kept: src/claude-haiku.go and
+// claude-opus-5-5/ name a file the next agent may have to open, not the model
+// an agent runs on. A name followed by / or \, or by a dot and a letter that
+// does not end a sentence, is such a part.
+func (n *Names) Prose(s string) string {
+	if n == nil || n.re == nil || s == "" {
+		return s
+	}
+	return replaceKept(s, n.re, Marker, func(m []int) bool {
+		return m[1] < len(s) && inPath(s, m[1])
+	})
+}
+
+// inPath says the character at i, just after a name, makes the name part of
+// a path or a file name.
+func inPath(s string, i int) bool {
+	switch s[i] {
+	case '/', '\\':
+		return true
+	case '.':
+		return !endsSentence(s, i) && i+1 < len(s) && unicode.IsLetter(rune(s[i+1]))
+	}
+	return false
+}
+
+// replaceKept is s with each match of re read as marker, but those keep says
+// to keep.
+func replaceKept(s string, re *regexp.Regexp, marker string, keep func(m []int) bool) string {
 	var b strings.Builder
 	last := 0
-	for _, m := range n.vre.FindAllStringIndex(s, -1) {
-		if (m[0] > 0 && strings.ContainsRune(pathy, rune(s[m[0]-1]))) ||
-			(m[1] < len(s) && strings.ContainsRune(pathy, rune(s[m[1]])) && !endsSentence(s, m[1])) {
+	for _, m := range re.FindAllStringIndex(s, -1) {
+		if keep(m) {
 			continue
 		}
 		b.WriteString(s[last:m[0]])
-		b.WriteString(VendorMarker)
+		b.WriteString(marker)
 		last = m[1]
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// codeRanges are the byte ranges of s that are code in Markdown: fenced
+// blocks (``` or ~~~ at a line's start, to the same fence or the end) and
+// inline spans (a run of backticks to the next run of the same length).
+func codeRanges(s string) [][2]int {
+	var out [][2]int
+	fence, fenceStart := "", 0
+	textStart := 0 // where the text outside fences, not yet read for spans, starts
+	for i := 0; i < len(s); {
+		end := strings.IndexByte(s[i:], '\n')
+		if end < 0 {
+			end = len(s)
+		} else {
+			end += i + 1
+		}
+		line := strings.TrimLeft(s[i:end], " ")
+		switch {
+		case fence == "" && (strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~")):
+			out = append(out, inlineSpans(s, textStart, i)...)
+			fence, fenceStart = line[:3], i
+		case fence != "" && strings.HasPrefix(line, fence):
+			out = append(out, [2]int{fenceStart, end})
+			fence, textStart = "", end
+		}
+		i = end
+	}
+	if fence != "" {
+		return append(out, [2]int{fenceStart, len(s)})
+	}
+	return append(out, inlineSpans(s, textStart, len(s))...)
+}
+
+// inlineSpans are the `code` spans of s[from:to].
+func inlineSpans(s string, from, to int) [][2]int {
+	var out [][2]int
+	for i := from; i < to; {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		run := i
+		for run < to && s[run] == '`' {
+			run++
+		}
+		ticks := s[i:run]
+		closing := -1
+		for j := run; j < to; {
+			k := strings.Index(s[j:to], ticks)
+			if k < 0 {
+				break
+			}
+			k += j
+			if k+len(ticks) < to && s[k+len(ticks)] == '`' { // a longer run
+				for k < to && s[k] == '`' {
+					k++
+				}
+				j = k
+				continue
+			}
+			closing = k + len(ticks)
+			break
+		}
+		if closing < 0 {
+			i = run
+			continue
+		}
+		out = append(out, [2]int{i, closing})
+		i = closing
+	}
+	return out
+}
+
+func inRanges(rs [][2]int, i int) bool {
+	for _, r := range rs {
+		if i >= r[0] && i < r[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // endsSentence says the character at i, next to a word, ends a sentence or

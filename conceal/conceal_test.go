@@ -135,3 +135,59 @@ func TestReplyHidesVendorWords(t *testing.T) {
 		t.Errorf("nil Reply = %q", got)
 	}
 }
+
+// An id may hold a character no spelling joins its parts with, such as the
+// : of an OpenRouter tag: it is hidden as it is written (CodeRabbit on #449,
+// 2026-12-13: acme/custom7:free stayed visible).
+func TestTextHidesAnIdAsItIsWritten(t *testing.T) {
+	n := New("acme/custom7:free")
+	for _, s := range []string{"acme/custom7:free", "custom7:free", "custom7-free"} {
+		if got := n.Text("ran on " + s + " today"); got != "ran on "+Marker+" today" {
+			t.Errorf("Text(%q) = %q", s, got)
+		}
+	}
+}
+
+// A vendor word in code is code, not who wrote it: a fenced block and an
+// inline span keep it. A model name in code is still hidden (CodeRabbit on
+// #449, 2026-12-13: package openai read as package [vendor hidden]).
+func TestReplyKeepsVendorWordsInCode(t *testing.T) {
+	n := New("gpt-5.5").WithVendors("OpenAI", "codex")
+	for in, want := range map[string]string{
+		"Done:\n```go\npackage openai\nconst codex = 1\n```\nOpenAI agrees.": "Done:\n```go\npackage openai\nconst codex = 1\n```\n" + VendorMarker + " agrees.",
+		"Run `codex --version` first, as Codex says.":                        "Run `codex --version` first, as " + VendorMarker + " says.",
+		"``a `codex` b`` then codex":                                         "``a `codex` b`` then " + VendorMarker,
+		"~~~\nopenai\n":                                                      "~~~\nopenai\n",
+		"Use `gpt-5.5` here.":                                                "Use `" + Marker + "` here.",
+		"an ` alone, openai":                                                 "an ` alone, " + VendorMarker,
+	} {
+		if got := n.Reply(in); got != want {
+			t.Errorf("Reply(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A model name that is part of a path or a file name is kept in prose: the
+// next agent may have to open the file (CodeRabbit on #449, 2026-12-13:
+// src/claude-haiku.go read as src/[model hidden].go). Text keeps hiding it.
+func TestProseKeepsPathsAndFileNames(t *testing.T) {
+	n := New("claude-haiku", "anthropic/claude-opus-5-5")
+	for in, want := range map[string]string{
+		"edited src/claude-haiku.go":                     "edited src/claude-haiku.go",
+		"see claude-haiku/notes and C:\\claude-haiku\\x": "see claude-haiku/notes and C:\\claude-haiku\\x",
+		"I ran on claude-haiku.":                         "I ran on " + Marker + ".",
+		"I ran on claude-haiku. Then":                    "I ran on " + Marker + ". Then",
+		"anthropic/claude-opus-5-5 wrote it":             Marker + " wrote it",
+		"(claude-haiku), claude-haiku:":                  "(" + Marker + "), " + Marker + ":",
+	} {
+		if got := n.Prose(in); got != want {
+			t.Errorf("Prose(%q) = %q, want %q", in, got, want)
+		}
+		if got := n.Reply(in); got != want {
+			t.Errorf("Reply(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := n.Text("src/claude-haiku.go"); got != "src/"+Marker+".go" {
+		t.Errorf("Text = %q", got)
+	}
+}
