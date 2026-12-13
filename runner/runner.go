@@ -757,6 +757,7 @@ type attempt struct {
 	settings              *settings.RunnerSettings
 	rulesErr              *settings.Error
 	agent                 *jobs.TurnAgent // the turn's saved agent (jobs.AttemptStarted.Agent)
+	hiddenModels          []string        // control's models to hide (jobs.AttemptStarted.HiddenModels)
 	cancelOnce, staleOnce sync.Once
 	// notes are the notes of the turn's session control has sent and the
 	// turn has not been given yet; given, those it was given (notes.go).
@@ -1365,6 +1366,7 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 	at.token, at.standIn, at.signin, at.a.OwnLogin = st.Token, st.StandIn, st.Signin, st.Attempt.OwnLogin
 	at.settings = st.Settings
 	at.agent = st.Agent
+	at.hiddenModels = st.HiddenModels
 	if st.AgentNames != nil {
 		r.namesMu.Lock()
 		r.names = st.AgentNames
@@ -1631,6 +1633,7 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 	if at.agent != nil {
 		req.AgentName, req.AgentDescription = at.agent.Name, at.agent.Description
 	}
+	req.HiddenModels = at.hiddenModels
 	// The turn's start is in control's record before its child starts: the
 	// child may ask control at once for what control decides by that start (a
 	// command, by turn.started's commands_run), and the record that goes live

@@ -68,3 +68,49 @@ func TestTurnStartNamesItsAgent(t *testing.T) {
 		t.Errorf("a turn with no saved agent got one: %+v", none.Agent)
 	}
 }
+
+// A turn's start carries control's models to hide only when the rules it
+// starts under hide models: the runner holds no saved agent and no record
+// of other sessions, so it could not hide them in a transcript otherwise
+// (CodeRabbit on #449, 2026-12-13).
+func TestTurnStartCarriesHiddenModelsWhenHidden(t *testing.T) {
+	q, err := queue.Open(filepath.Join(t.TempDir(), "jobs.db"), nil, "own_0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := settings.OpenDB(filepath.Join(t.TempDir(), settings.DBFile), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Queue: q, TurnKeys: TurnKeysOf(mainTok), EnrollToken: enrollTok, Settings: db,
+		HiddenModels: func() []string { return []string{"m-saved-5"} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s)
+	t.Cleanup(func() { srv.Close(); q.Close(); db.Close() })
+	r := enroll(t, srv, 3)
+	start := func(prompt string) AttemptStarted {
+		t.Helper()
+		makeJob(t, q, queue.Spec{Harness: "claude", Folder: "/x", Prompt: prompt})
+		var taken TakenWork
+		if code := send(t, srv, r.Token, "POST", "/api/v0/runner/take", TakeRequest{Protocol: ProtocolVersion, Lane: queue.LaneInteractive}, &taken); code != 200 || taken.Attempt == nil {
+			t.Fatalf("take: %d", code)
+		}
+		var st AttemptStarted
+		if code := send(t, srv, r.Token, "POST", "/api/v0/runner/attempts/"+taken.Attempt.ID+"/start", AttemptCall{Number: 1}, &st); code != 200 {
+			t.Fatalf("start: %d", code)
+		}
+		return st
+	}
+	if st := start("shown"); st.HiddenModels != nil {
+		t.Errorf("not hidden, yet the start carries %v", st.HiddenModels)
+	}
+	on := true
+	if _, _, err := settings.ChangePolicy(db, settings.Policy{Context: settings.Context{HideModels: &on}}, settings.Any); err != nil {
+		t.Fatal(err)
+	}
+	if st := start("hidden"); len(st.HiddenModels) != 1 || st.HiddenModels[0] != "m-saved-5" {
+		t.Errorf("hidden, the start carries %v", st.HiddenModels)
+	}
+}

@@ -77,6 +77,20 @@ func (e *Engine) settingsFor(t turn) (settings.Snapshot, error) {
 	return s, nil
 }
 
+// modelHiding is what a turn whose rules hide models ([context]
+// hide_models) hides in the earlier turns it is shown as text: the
+// harnesses' models, each earlier turn's, and more, control's
+// (Request.HiddenModels). Nil hides nothing.
+type modelHiding struct{ more []string }
+
+// hidingOf is req's modelHiding, or nil when its rules do not hide models.
+func (e *Engine) hidingOf(req Request) *modelHiding {
+	if !e.hidesModels(req) {
+		return nil
+	}
+	return &modelHiding{more: req.HiddenModels}
+}
+
 // hidesModels says the policy req's turn runs under hides other agents'
 // models ([context] hide_models): control's rules for the turn, or this
 // engine's own settings now. A policy that cannot be read hides nothing here:

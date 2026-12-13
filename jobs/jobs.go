@@ -236,6 +236,11 @@ type Config struct {
 	// Agents are the saved agents a job's spec.agent names. Nil takes
 	// spec.agent as a harness name, as before saved agents.
 	Agents *agents.Store
+	// HiddenModels are the model ids a turn whose rules hide models
+	// ([context] hide_models) hides in the earlier turns it is shown as
+	// text: the saved agents' and the record's, which a runner does not
+	// hold (AttemptStarted.HiddenModels). Nil sends none.
+	HiddenModels func() []string
 	// Settings are the policy and the instructions a runner reads for each
 	// turn (GET /api/v0/runner/settings). Nil sends the defaults.
 	Settings settings.Store
@@ -1059,6 +1064,13 @@ type AttemptStarted struct {
 	// earlier turns' agents by them (run.Config.AgentName). The saved agents
 	// live on control; a runner keeps none.
 	AgentNames map[string]string `json:"agent_names,omitempty"`
+	// HiddenModels, on a turn's attempt whose rules hide models ([context]
+	// hide_models), are the model ids control knows beyond the harnesses'
+	// lists: every saved agent's and every one the record saw. The runner
+	// hides them, with its own, in the earlier turns the turn is shown as
+	// text (run.Request.HiddenModels), so a model of an agent the session
+	// never ran is hidden there too.
+	HiddenModels []string `json:"hidden_models,omitempty"`
 	// Agent, on a turn's attempt, is the turn's own saved agent as control
 	// holds it now: the turn is told its name and description
 	// (run.Request.AgentName). Read at every start, so an edit shows from
@@ -1138,6 +1150,9 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 				return
 			default:
 				st.Settings = rules
+				if rules != nil && rules.Permissions.HideModels() && s.cfg.HiddenModels != nil {
+					st.HiddenModels = s.cfg.HiddenModels()
+				}
 			}
 			if st.Notes, err = s.cfg.Queue.AttemptNotes(rn.ID, a.ID, a.Number, b.Protocol >= 13); err != nil {
 				s.queueError(w, err)

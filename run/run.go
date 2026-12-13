@@ -430,6 +430,11 @@ type Request struct {
 	// now, for a turn whose token it mints itself.
 	Settings   *settings.RunnerSettings
 	RulesError *settings.Error
+	// HiddenModels, when the turn's rules hide models ([context]
+	// hide_models), are the model ids control gave beyond the harnesses'
+	// lists (jobs.AttemptStarted.HiddenModels): the earlier turns the turn
+	// is shown as text hide them too.
+	HiddenModels []string
 	// AllowOnce are command lines a person allowed once on an earlier card,
 	// for this continuation turn only (api/approvals.go, decision "once").
 	// The gateway lets exactly these run; nothing is written to the settings.
@@ -561,7 +566,7 @@ func (e *Engine) Start(req Request) (*Turn, error) {
 	continuity, context := "", ""
 	if h, ok := harness.Get(req.Harness); ok && !h.Info().NoModel {
 		var err error
-		if context, err = e.transcript(id, len(req.Prompt), transcriptRanHead, e.hidesModels(req)); err != nil {
+		if context, err = e.transcript(id, len(req.Prompt), transcriptRanHead, e.hidingOf(req)); err != nil {
 			e.runs.release(nil, id)
 			return nil, storeFailed
 		}
@@ -582,7 +587,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 	if !SessionShape.MatchString(session) {
 		return nil, refuse(http.StatusBadRequest, "session must match "+SessionShape.String())
 	}
-	hide := e.hidesModels(req)
+	hide := e.hidingOf(req)
 	c, err := e.cfg.Store.Continuation(session)
 	if err != nil {
 		return nil, storeFailed
@@ -790,7 +795,7 @@ func (e *Engine) next(req Request) (*Turn, error) {
 // Its continuity is ByTranscript only when there is text to give; with none
 // it is "", as on a first turn, so the record never says transcript for a
 // turn that was shown nothing.
-func (e *Engine) asText(session string, promptLen int, head string, hide bool) (continuity, context string, err error) {
+func (e *Engine) asText(session string, promptLen int, head string, hide *modelHiding) (continuity, context string, err error) {
 	if context, err = e.transcript(session, promptLen, head, hide); err != nil || context == "" {
 		return "", "", err
 	}

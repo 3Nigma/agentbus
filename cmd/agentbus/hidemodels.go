@@ -70,6 +70,15 @@ func (m *modelNames) ids(more ...string) []string {
 	return append(ids, more...)
 }
 
+// hiddenIDs is ids alone: what control sends a runner for a turn whose
+// rules hide models (jobs.Config.HiddenModels). Nil m sends none.
+func (m *modelNames) hiddenIDs() []string {
+	if m == nil {
+		return nil
+	}
+	return m.ids()
+}
+
 // names is every name to hide, whatever the policy says.
 func (m *modelNames) names(more ...string) *conceal.Names {
 	ids := m.ids(more...)

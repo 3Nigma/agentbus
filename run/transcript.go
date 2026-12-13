@@ -56,15 +56,18 @@ const (
 // the session has no earlier turn with words in it. hide, when the policy
 // hides models ([context] hide_models), names no earlier agent's harness or
 // model, hides model names in what they were asked, and model, vendor and
-// harness names in what they replied.
-func (e *Engine) transcript(session string, promptLen int, head string, hide bool) (string, error) {
+// harness names in what they replied: the harnesses' models, the session's,
+// and control's (a saved agent's the session never ran). A name that is part
+// of a path or a file name is kept, and a vendor word in code (conceal.Prose,
+// conceal.Reply), so the next agent reads the files and code as they are.
+func (e *Engine) transcript(session string, promptLen int, head string, hide *modelHiding) (string, error) {
 	turns, err := e.cfg.Store.Transcript(session)
 	if err != nil {
 		return "", err
 	}
 	var names *conceal.Names
-	if hide {
-		ids := harness.KnownModels()
+	if hide != nil {
+		ids := append(harness.KnownModels(), hide.more...)
 		for _, t := range turns {
 			ids = append(ids, t.Model)
 		}
@@ -88,8 +91,8 @@ func (e *Engine) transcript(session string, promptLen int, head string, hide boo
 			// A turn that ran no model: what it ran, as every history shows it.
 			part = "--- Turn " + strconv.Itoa(i+1) + ", a command line ran ---\n" + store.RanText(t.Turn, t.Ran) + "\n"
 		} else {
-			if hide {
-				part = transcriptTurn(i+1, e.hiddenLabel(t.AgentID), names.Text(t.Prompt), t.PromptCut, names.Reply(t.Reply), t.ReplyCut)
+			if hide != nil {
+				part = transcriptTurn(i+1, e.hiddenLabel(t.AgentID), names.Prose(t.Prompt), t.PromptCut, names.Reply(t.Reply), t.ReplyCut)
 			} else {
 				part = transcriptTurn(i+1, e.agentLabel(t.AgentID, t.Agent, t.Model), t.Prompt, t.PromptCut, t.Reply, t.ReplyCut)
 			}

@@ -49,7 +49,7 @@ func TestTranscript(t *testing.T) {
 	turnWith(t, st, 2, "", "codex", "gpt-x", "which word?", "OSPREY-9")
 	turnWith(t, st, 3, "a_gone", "claude", "", "stopped early", "")
 	for _, head := range []string{transcriptHead, transcriptLostHead} {
-		got, err := e.transcript("s", 10, head, false)
+		got, err := e.transcript("s", 10, head, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestTranscriptBudget(t *testing.T) {
 		turnWith(t, st, i, "", "claude", "m", "q"+string(rune('0'+i)), big)
 	}
 	for _, head := range []string{transcriptHead, transcriptLostHead} {
-		got, err := e.transcript("s", 10, head, false)
+		got, err := e.transcript("s", 10, head, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestTranscriptBudget(t *testing.T) {
 			!strings.Contains(got, " earlier turns are left out: they do not fit.]") || !strings.Contains(got, " [… cut]") {
 			t.Errorf("transcript kept the wrong turns or marks:\n%.600s", got)
 		}
-		if got, _ := e.transcript("s", MaxPrompt-100, head, false); got != "" {
+		if got, _ := e.transcript("s", MaxPrompt-100, head, nil); got != "" {
 			t.Errorf("a prompt near MaxPrompt still got %d bytes of transcript", len(got))
 		}
 	}
@@ -102,7 +102,7 @@ func TestTranscriptHidesModels(t *testing.T) {
 	e, st := transcriptEngine(t, map[string]string{"a_1": "reviewer"})
 	turnWith(t, st, 1, "a_1", "claude", "m-secret-1", "are you m-secret-1?", "yes, M-Secret-1 here")
 	turnWith(t, st, 2, "", "codex", "gpt-x-9", "which model?", "gpt-x-9, run by Codex; see codex/notes.md")
-	got, err := e.transcript("s", 10, transcriptHead, true)
+	got, err := e.transcript("s", 10, transcriptHead, &modelHiding{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,5 +114,27 @@ func TestTranscriptHidesModels(t *testing.T) {
 		transcriptFoot
 	if got != want {
 		t.Errorf("transcript\n got %q\nwant %q", got, want)
+	}
+}
+
+// Control's models are hidden too: a saved agent's that this session never
+// ran (CodeRabbit on #449, 2026-12-13: "the alternative model is
+// m-secret-1" stayed). A name in a path or a file name is kept, as is a
+// vendor word in code, so the next agent reads files and code as they are.
+func TestTranscriptHidesControlsModelsAndKeepsPaths(t *testing.T) {
+	e, st := transcriptEngine(t, nil)
+	turnWith(t, st, 1, "", "claude", "m-worker-2", "edit src/m-secret-1.go",
+		"The alternative model is m-secret-1. I edited src/m-secret-1.go:\n```go\nconst codex = 1\n```")
+	got, err := e.transcript("s", 10, transcriptHead, &modelHiding{more: []string{"m-secret-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"edit src/m-secret-1.go\n", "The alternative model is [model hidden]. I edited src/m-secret-1.go:", "const codex = 1"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("transcript lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "m-worker-2") {
+		t.Errorf("transcript names the session's model:\n%s", got)
 	}
 }
